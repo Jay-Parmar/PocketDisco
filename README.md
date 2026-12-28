@@ -45,6 +45,10 @@ alpha is in progress; desktop work is paused. Phase 0 acoustic and media-rights
 gates remain required before release. Prototype and emulator results do not
 establish audible synchronization or Play Store readiness.
 
-## First success criterion
+## First success criteria
 
-Two Android phones on ordinary Wi-Fi play the same licensed test file with a measured built-in-speaker skew below 250 ms at the 95th percentile after ten starts, and recover from a disconnect by fetching a fresh room snapshot. This is a product experiment, not a promise of sample-accurate playback.
+Phase 0 timing criterion: two Android phones on ordinary Wi-Fi play the same licensed test file with a measured built-in-speaker skew below 250 ms at the 95th percentile after ten starts.
+
+Early product criterion: after the reconnect-safe room slice exists, a disconnected phone recovers by fetching a fresh room snapshot. Phase 1 adds room snapshot recovery and Phase 2 adds playback reconnect recovery.
+
+These are product experiments, not promises of sample-accurate playback.
