@@ -92,10 +92,24 @@ export function useRoomPlayback(
         setUncertainty(Math.ceil(clock.uncertaintyMs));
         if (!announced) {
           announced = true;
-          if (track.item_id === 'generated-pulse') {
-            await client.setPlaybackReady(true);
-          } else {
+          try {
             await client.setPlaybackReady(true, track.item_id);
+          } catch (failure) {
+            if (!alive) return;
+            if (
+              typeof failure !== 'object' ||
+              failure === null ||
+              !('code' in failure) ||
+              failure.code !== 'conflict'
+            )
+              throw failure;
+            // The replacement snapshot restarts preparation for the new track.
+            announced = false;
+            refresh = setTimeout(
+              () => stop('Track changed. Join audio again.'),
+              5000,
+            );
+            return;
           }
           if (!alive) return;
           setPreparedId(track.item_id);

@@ -82,7 +82,7 @@ test('opts in before preparing and never schedules twice for chat changes', asyn
   expect(client.sampleClock).not.toHaveBeenCalled();
   await toggle();
   expect(client.sampleClock).toHaveBeenCalledTimes(7);
-  expect(client.setPlaybackReady).toHaveBeenCalledWith(true);
+  expect(client.setPlaybackReady).toHaveBeenCalledWith(true, playing.item_id);
   expect(native.playAt).toHaveBeenCalledWith(7500, 0);
   await update({ ...playing });
   expect(native.playAt).toHaveBeenCalledTimes(1);
@@ -161,6 +161,23 @@ test('a mismatched player never advertises readiness for a song', async () => {
   await toggle();
   expect(client.setPlaybackReady).not.toHaveBeenCalled();
   expect(controls.active).toBe(false);
+  expect(native.playAt).not.toHaveBeenCalled();
+});
+
+test('a stale readiness response leaves the listener opted in for the next song', async () => {
+  client.setPlaybackReady.mockRejectedValueOnce({ code: 'conflict' });
+  await toggle();
+  expect(controls.active).toBe(true);
+  expect(controls.ready).toBe(false);
+  expect(native.playAt).not.toHaveBeenCalled();
+  const itemId = 'cc0-electric-v1';
+  const loaded = { ...prepared, itemId, durationMs: 201273 };
+  native.prepare.mockResolvedValueOnce(loaded);
+  native.getTimedState.mockResolvedValue(loaded);
+  await update({ ...playing, item_id: itemId, status: 'paused', revision: 2 });
+  expect(client.setPlaybackReady).toHaveBeenLastCalledWith(true, itemId);
+  expect(controls.ready).toBe(true);
+  expect(controls.error).toBeNull();
   expect(native.playAt).not.toHaveBeenCalled();
 });
 
