@@ -2,8 +2,8 @@ import {ClientError, clientError, inputText} from './errors.ts';
 import {defaultTimers, SessionTransport} from './http.ts';
 import type {HttpOptions, TimerApi} from './http.ts';
 import {applySnapshot} from './reducer.ts';
-import {PULSE_DURATION_MS} from './timeline.ts';
-import type {ClientState, RoomSnapshot, Session} from './types.ts';
+import {isRoomTrackId, roomTracks, TEST_CATALOG_ID} from './timeline.ts';
+import type {ClientState, RoomSnapshot, RoomTrackId, Session} from './types.ts';
 import {integer, object, parseInviteCode, parseServerEvent, parseSnapshot, parseUuid, ProtocolError, text} from './validation.ts';
 
 export type RoomSocket = {
@@ -198,26 +198,63 @@ export class RoomClient {
     return this.sendReady('member.ready', ready);
   }
 
-  setPlaybackReady(ready: boolean): Promise<string> {
-    return this.sendReady('playback.ready', ready);
+  setPlaybackReady(ready: boolean, itemId: RoomTrackId = 'generated-pulse'): Promise<string> {
+    return this.sendReady('playback.ready', ready, itemId);
   }
 
-  private sendReady(type: 'member.ready' | 'playback.ready', ready: boolean): Promise<string> {
+  private sendReady(type: 'member.ready' | 'playback.ready', ready: boolean, itemId?: RoomTrackId): Promise<string> {
     return this.action(async () => {
       if (typeof ready !== 'boolean') throw new ClientError('invalid_input', 'Readiness must be true or false.');
+      if (type === 'playback.ready' && ready) {
+        const room = this.requireRoom();
+        if (itemId !== (room.playback?.item_id ?? 'generated-pulse')) {
+          throw new ClientError('conflict', 'The room track changed. Prepare the new track.');
+        }
+        if (itemId !== 'generated-pulse') {
+          this.requireCatalog(room);
+          return this.sendConfirmed(type, {ready, item_id: itemId});
+        }
+      }
       return this.sendConfirmed(type, {ready});
+    });
+  }
+
+  private requireCatalog(room: RoomSnapshot): void {
+    if (room.test_catalog !== TEST_CATALOG_ID || !room.playback) {
+      throw new ClientError('catalog_unavailable', 'The test catalog is unavailable in this room.');
+    }
+  }
+
+  private playbackHost(expectedRevision: number): RoomSnapshot {
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+      throw new ClientError('invalid_input', 'Invalid playback revision.');
+    }
+    const room = this.requireRoom();
+    if (room.host_id !== this.state.session?.user.id) {
+      throw new ClientError('host_only', 'Only the host can control room playback.');
+    }
+    return room;
+  }
+
+  selectTrack(itemId: RoomTrackId, expectedRevision: number): Promise<string> {
+    return this.action(async () => {
+      this.requireCatalog(this.playbackHost(expectedRevision));
+      if (!isRoomTrackId(itemId)) throw new ClientError('invalid_input', 'Choose a track from the room catalog.');
+      return this.sendConfirmed('playback.command', {
+        action: 'select', expected_revision: expectedRevision, item_id: itemId,
+      });
     });
   }
 
   controlPlayback(action: 'play' | 'pause' | 'seek', expectedRevision: number, positionMs?: number): Promise<string> {
     return this.action(async () => {
-      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
-        throw new ClientError('invalid_input', 'Invalid playback revision.');
-      }
+      const room = this.playbackHost(expectedRevision);
+      const itemId = room.playback?.item_id ?? 'generated-pulse';
+      if (itemId !== 'generated-pulse') this.requireCatalog(room);
       const payload = {action, expected_revision: expectedRevision};
       if (action === 'seek') {
-        if (positionMs === undefined || !Number.isSafeInteger(positionMs) || positionMs < 0 || positionMs > PULSE_DURATION_MS) {
-          throw new ClientError('invalid_input', 'Choose a position within the demo.');
+        if (positionMs === undefined || !Number.isSafeInteger(positionMs) || positionMs < 0 || positionMs > roomTracks[itemId].durationMs) {
+          throw new ClientError('invalid_input', 'Choose a position within this track.');
         }
         return this.sendConfirmed('playback.command', {...payload, position_ms: positionMs});
       }
