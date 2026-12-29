@@ -142,3 +142,47 @@ test('teardown does not send an unready command on a closed socket', async () =>
   await update(playing, false);
   expect(client.setPlaybackReady).toHaveBeenCalledTimes(1);
 });
+
+test('slow clock samples keep the listener out of the ready count', async () => {
+  let now = 5000;
+  native.getTimedState.mockImplementation(async () => {
+    now += 400;
+    return { ...prepared, sampledAtMonotonicMs: now };
+  });
+  await toggle();
+  expect(controls.active).toBe(false);
+  expect(controls.error).toMatch(/timing/i);
+  expect(client.setPlaybackReady).not.toHaveBeenCalled();
+  expect(native.playAt).not.toHaveBeenCalled();
+});
+
+test('a focus interruption does not restart playback from a later update', async () => {
+  await toggle();
+  native.getTimedState.mockResolvedValue({ ...prepared, status: 'paused' });
+  await act(async () => {
+    jest.advanceTimersByTime(500);
+  });
+  expect(controls.active).toBe(false);
+  expect(controls.error).toMatch(/interrupted/);
+  await update({ ...playing, revision: 2 });
+  expect(native.playAt).toHaveBeenCalledTimes(1);
+});
+
+test('drift correction reschedules at most twice per playback revision', async () => {
+  await toggle();
+  for (const time of [9500, 11500, 13500]) {
+    native.getTimedState.mockResolvedValue({
+      ...prepared,
+      status: 'playing',
+      sampledAtMonotonicMs: time,
+      positionMs: time - 8500,
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(500);
+    });
+  }
+  expect(native.playAt).toHaveBeenCalledTimes(3);
+  expect(native.playAt).toHaveBeenLastCalledWith(12000, 4500);
+  expect(controls.active).toBe(false);
+  expect(controls.error).toMatch(/timing/i);
+});
