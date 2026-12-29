@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .auth import now_ms
 from .errors import ApiError
+from .playback import PlaybackCommand
 from .rooms import snapshot_event
 from .schemas import ChatPayload, Command, PingPayload, ReadyPayload
 
@@ -104,9 +105,15 @@ class Connection:
                 if command:
                     payload["command_id"] = str(command.command_id)
                 await self.send({"v": 1, "type": "error", "payload": payload})
-                if error.status in (401, 403, 404):
+                if error.code == "conflict":
+                    await self.recover()
+                if error.status in (401, 403, 404) and error.code != "host_only":
                     await self.close(4401 if error.status == 401 else 4403)
                     return
+
+    async def recover(self):
+        snapshot = await self.rooms.snapshot(self.identity, self.room_id)
+        await self.send_snapshot(snapshot_event(snapshot), force=True)
 
     async def command(self, command):
         if command.type == "ping":
@@ -120,8 +127,7 @@ class Connection:
                 }
             )
         elif command.type == "sync.request":
-            snapshot = await self.rooms.snapshot(self.identity, self.room_id)
-            await self.send_snapshot(snapshot_event(snapshot), force=True)
+            await self.recover()
         elif command.type == "member.ready":
             payload = ReadyPayload.model_validate(command.payload)
             await self.rooms.set_ready(self.identity, self.room_id, payload.ready)
@@ -129,6 +135,12 @@ class Connection:
         elif command.type == "playback.ready":
             payload = ReadyPayload.model_validate(command.payload)
             await self.rooms.set_playback_ready(self.identity, self.room_id, self.id, payload.ready)
+            await self.ack(command)
+        elif command.type == "playback.command":
+            payload = PlaybackCommand.model_validate(command.payload)
+            await self.rooms.control(
+                self.identity, self.room_id, self.id, str(command.command_id), payload
+            )
             await self.ack(command)
         elif command.type == "chat.send":
             payload = ChatPayload.model_validate(command.payload)
