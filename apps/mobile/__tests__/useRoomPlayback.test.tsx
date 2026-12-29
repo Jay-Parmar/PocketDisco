@@ -14,6 +14,7 @@ const client = {
   sampleClock: jest.fn(async () => 100000),
   setPlaybackReady: jest.fn(async (_ready: boolean) => 'ack'),
   controlPlayback: jest.fn(async () => 'ack'),
+  selectTrack: jest.fn(async () => 'ack'),
 };
 const playing: RoomPlayback = {
   item_id: 'generated-pulse',
@@ -137,7 +138,10 @@ test('a new song waits for its own preparation and clock before following', asyn
   const loaded = { ...prepared, itemId: song.item_id, durationMs: 201273 };
   let finish!: () => void;
   native.prepare.mockImplementationOnce(
-    () => new Promise(resolve => { finish = () => resolve(loaded); }),
+    () =>
+      new Promise(resolve => {
+        finish = () => resolve(loaded);
+      }),
   );
   await update(song);
   expect(controls.ready).toBe(false);

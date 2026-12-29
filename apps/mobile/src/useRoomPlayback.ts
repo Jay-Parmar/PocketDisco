@@ -22,7 +22,7 @@ import { needsCorrection, startPlan } from './roomSchedule';
 
 export type AudioClient = Pick<
   RoomClient,
-  'sampleClock' | 'setPlaybackReady' | 'controlPlayback'
+  'sampleClock' | 'setPlaybackReady' | 'controlPlayback' | 'selectTrack'
 > & { getState(): { connection: ConnectionState } };
 const player = createPlaybackProvider(AudioPlayback);
 const poorTiming =
@@ -162,7 +162,10 @@ export function useRoomPlayback(
           return stop(playbackMessage({ code: next.errorCode }));
         if (apply && status === 'paused') {
           next = await player.seek(
-            Math.min(anchor_position_ms, next.durationMs || roomTracks[item_id].durationMs),
+            Math.min(
+              anchor_position_ms,
+              next.durationMs || roomTracks[item_id].durationMs,
+            ),
           );
         } else if (status === 'playing') {
           if (!apply && next.status === 'paused') {
@@ -232,13 +235,35 @@ export function useRoomPlayback(
     }
   }
 
-  async function control(action: 'play' | 'pause' | 'seek', deltaMs = 0) {
-    if (!active || !ready || !connected || sending.current) return;
+  async function send(command: (version: number) => Promise<void>) {
+    if (!connected || sending.current) return;
     const version = session.current;
     sending.current = true;
     setBusy(true);
     setError(null);
     try {
+      await command(version);
+    } catch {
+      if (version === session.current)
+        setError('Room control failed. Check the room and try again.');
+    } finally {
+      if (version === session.current) {
+        sending.current = false;
+        setBusy(false);
+      }
+    }
+  }
+
+  async function select(id: RoomTrackId) {
+    if (id === item_id) return;
+    await send(async () => {
+      await client.selectTrack(id, revision);
+    });
+  }
+
+  async function control(action: 'play' | 'pause' | 'seek', deltaMs = 0) {
+    if (!active || !ready) return;
+    await send(async version => {
       let position: number | undefined;
       if (action === 'seek') {
         const { sampledAtMonotonicMs } = await player.getTimedState();
@@ -253,16 +278,18 @@ export function useRoomPlayback(
         );
       }
       await client.controlPlayback(action, revision, position);
-    } catch {
-      if (version === session.current)
-        setError('Room control failed. Check the room and try again.');
-    } finally {
-      if (version === session.current) {
-        sending.current = false;
-        setBusy(false);
-      }
-    }
+    });
   }
 
-  return { active, ready, busy, state, uncertaintyMs, error, toggle, control };
+  return {
+    active,
+    ready,
+    busy,
+    state,
+    uncertaintyMs,
+    error,
+    toggle,
+    control,
+    select,
+  };
 }
