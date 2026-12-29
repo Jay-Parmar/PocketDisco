@@ -1,4 +1,5 @@
 .local-tools/
+node_modules/
 .gradle/
 **/build/
 **/bin/
@@ -9,3 +10,12 @@ local.properties
 *.iml
 __pycache__/
 *.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+coverage/
+.env
+*.keystore
+*.jks
+*.hprof
+*.log

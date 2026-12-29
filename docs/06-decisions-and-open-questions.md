@@ -5,9 +5,13 @@
 | Decision | Reason |
 |---|---|
 | Android first, foreground first | Reduces lifecycle variables and matches the desired first platform |
+| Android product development authorized on 2026-10-07 | Private-room implementation can proceed while acoustic and rights gates remain open for release |
+| Desktop work paused on 2026-10-07 | Current priority is the end-to-end Android product and UI |
 | React Native UI + Kotlin playback core | Uses current skills without putting precise scheduling on JavaScript timers |
 | FastAPI modular monolith | Familiar stack and adequate for MVP; easier correctness than early services |
 | PostgreSQL + Redis | Durable product data plus low-latency expiring room state/fan-out |
+| Owner-managed backend host | The owner selected their existing server instead of a paid hosting provider; deployment requires verified access and HTTPS ingress |
+| Isolated native services on the selected host | Reuse installed PostgreSQL 16 binaries for a separate cluster, with dedicated Redis 7.4 and API processes; leave the existing applications unchanged and test PostgreSQL 16 alongside 17 |
 | Provider-neutral playback interface | Provider capability and permission vary; Windows can add another implementation |
 | Owned/licensed audio proves sync | Removes provider jitter/policy from the core technical experiment |
 | Private rooms before discovery | Avoids premature moderation, spam, and child-safety scope |
