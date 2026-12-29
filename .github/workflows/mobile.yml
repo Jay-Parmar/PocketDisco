@@ -7,6 +7,7 @@ on:
       - 'packages/domain/**'
       - 'experiments/android-capture-relay/**'
       - 'tools/mobile_e2e/**'
+      - 'tools/android_release/**'
       - 'tools/capture_relay_e2e/**'
       - 'tools/demo_audio/**'
       - '.github/workflows/mobile.yml'
@@ -51,6 +52,8 @@ jobs:
         run: npm test -- --runInBand && npm run typecheck && npm run lint
       - name: Test device harness
         run: python3 -m unittest discover -s tools/mobile_e2e -v
+      - name: Test native library checks
+        run: python3 -m unittest discover -s tools/android_release -v
       - name: Verify generated demo audio
         run: python3 -m unittest discover -s tools/demo_audio -v
 
@@ -98,6 +101,10 @@ jobs:
           :app:lintInternal :app:lintRelease :app:assembleInternal :app:assembleRelease
           --init-script tests/bundle-inputs.gradle --init-script tests/release-origin.gradle
           --max-workers=2 --console=plain
+      - name: Check 16 KiB alignment of Android APKs
+        run: |
+          python3 tools/android_release/check_alignment.py apps/mobile/android/app/build/outputs/apk/internal/app-internal.apk
+          python3 tools/android_release/check_alignment.py apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pocketdisco-internal-apk

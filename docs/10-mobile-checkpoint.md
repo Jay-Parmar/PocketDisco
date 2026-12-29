@@ -215,15 +215,15 @@ Spotify synchronization, public discovery, voice chat, or desktop work.
 
 ## Additional Android compatibility finding
 
-Both tested devices report a 4096-byte memory page size. Each local APK contains
-11 native libraries per 64-bit ABI. Their LOAD segments pass 16 KiB alignment,
-but nine libraries per ABI fail the RELRO-end alignment condition in the current
-[Android guidance](https://developer.android.com/guide/practices/page-sizes#check-relro-security-flag).
-Representative headers were cross-checked with NDK `llvm-readelf`.
+The earlier check treated every non-page-aligned RELRO end as a failure.
+[Android's RELRO criteria](https://developer.android.com/guide/practices/page-sizes#check-relro-security-flag)
+also allow the region to end with its containing LOAD segment. No writable
+data in that segment then shares the trailing page.
 
-This is a static release blocker, not an observed crash on a 16 KiB device.
-It includes prebuilt React Native/Hermes dependencies, so changing only the app's
-linker flags is not sufficient. Resolve compatible native dependencies and test
-on a genuine 16 KiB environment before claiming support or submitting to Play.
-Do not disable RELRO or patch binary headers to bypass the check. Detailed
-scratch evidence is in `.local-tools/elf-alignment/`.
+The current internal and unsigned release APKs each pass the
+[static checks](../tools/android_release/README.md) for 11 native libraries
+on each of arm64-v8a and x86_64. Ten per ABI use the containing-segment
+case. NDK `llvm-readelf` confirmed the boundaries. RELRO remains enabled.
+The original static blocker is resolved without modifying the binaries.
+The POCO has 4096-byte pages. An APK check alone does not validate Play
+splits or runtime behavior on a 16 KiB device.
