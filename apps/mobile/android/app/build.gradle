@@ -34,6 +34,38 @@ tasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {
       .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
+abstract class StageTestTracks extends DefaultTask {
+    @InputFiles @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract ConfigurableFileCollection getTracks()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @Inject
+    abstract FileSystemOperations getFs()
+
+    @TaskAction
+    void stage() {
+        tracks.each { if (!it.isFile()) throw new GradleException("Missing track: ${it.name}") }
+        fs.sync {
+            from tracks
+            into outputDirectory
+        }
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    if (variant.buildType in ["debug", "internal"]) {
+        def catalog = rootProject.file("../../../assets/test-audio")
+        def stage = tasks.register("stage${variant.name.capitalize()}TestTracks", StageTestTracks) {
+            tracks.from(["electric.m4a", "technological-messup.m4a", "technomania101.m4a"].collect {
+                new File(catalog, it)
+            })
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(stage) { it.outputDirectory }
+    }
+}
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -48,6 +80,7 @@ android {
         versionName "0.1.0"
         buildConfigField "boolean", "ALLOW_LOCAL_SERVER", "false"
         buildConfigField "boolean", "NEARBY_AUDIO_ENABLED", "false"
+        buildConfigField "boolean", "TEST_CATALOG_ENABLED", "false"
     }
 
     buildTypes {
@@ -55,6 +88,7 @@ android {
             applicationIdSuffix ".debug"
             buildConfigField "boolean", "ALLOW_LOCAL_SERVER", "true"
             buildConfigField "boolean", "NEARBY_AUDIO_ENABLED", "true"
+            buildConfigField "boolean", "TEST_CATALOG_ENABLED", "true"
             buildConfigField "String", "API_URL", '"http://127.0.0.1:8000"'
             manifestPlaceholders = [usesCleartextTraffic: "true"]
         }

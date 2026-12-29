@@ -2,6 +2,7 @@ import type { TurboModule } from 'react-native';
 import { TurboModuleRegistry } from 'react-native';
 
 export type NativePlaybackCapabilities = {
+  testCatalog: boolean;
   canSchedule: boolean;
   canSeek: boolean;
   canReportPosition: boolean;

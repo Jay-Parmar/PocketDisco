@@ -48,6 +48,7 @@ jest.mock('./src/native/NativeAudioPlayback', () => {
     __esModule: true,
     default: {
       getCapabilities: jest.fn(async () => ({
+        testCatalog: false,
         canSchedule: true,
         canSeek: true,
         canReportPosition: true,
