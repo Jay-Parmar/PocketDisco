@@ -19,6 +19,28 @@ scheduled starts, pause, seek, late join, and reconnect. Test tracks are not an
 approved launch catalog. No YouTube extraction,
 Spotify integration, public rooms, uploads, or desktop features are included.
 
+## Shared playback increment
+
+The Audio corner offers a foreground-only group test with the bundled
+24-second Pocket pulse clip. Joining a room and social readiness never
+start audio. Each device explicitly joins audio, prepares locally, measures
+seven WebSocket round trips using the native monotonic clock, then announces
+readiness. The host sees the count and decides when to start. This is manual
+quorum, not an automatic wait for every member.
+
+The server assigns a start 2500 ms ahead. Kotlin schedules the native player
+at the translated deadline. A late listener targets the expected position
+500 ms ahead. While listening, the app refreshes clock samples every 10 s
+and checks drift every 2 s. It reschedules errors over 500 ms and stops on
+the third unstable correction or estimated clock uncertainty over 150 ms.
+Clock uncertainty is not an acoustic measurement.
+
+A foreground reconnect prepares again and follows the latest snapshot.
+Backgrounding or leaving ends local participation. A new process never
+inherits permission to play. Stop listening affects this device only;
+the host's Pause affects everyone. Older servers without a timeline still
+offer a local preview. No audio travels through the control API.
+
 ## Local playback increment: 2026-10-08
 
 The Android player now has a provider-neutral timed adapter and a local preview
@@ -60,8 +82,11 @@ type RoomSnapshot = {
   revision: number;
   provider: 'generated_demo';
   host_id: string;
+  playback?: {item_id: 'generated-pulse'; revision: number;
+    status: 'paused' | 'playing'; anchor_position_ms: number;
+    anchor_server_time_ms: number};
   members: {user_id: string; display_name: string; role: 'host' | 'listener';
-    ready: boolean; connected: boolean}[];
+    ready: boolean; connected: boolean; playback_ready?: boolean}[];
   messages: {id: string; user_id: string; display_name: string; body: string;
     created_at_ms: number}[];
 };
@@ -76,6 +101,14 @@ Messages in a snapshot are bounded to the latest 50. Room capacity is 25.
 Client socket messages are `{v: 1, type, command_id, payload}`:
 
 - `member.ready`: `{ready: boolean}`.
+- `playback.ready`: `{ready: boolean}` for this socket. A member is prepared
+  when at least one of their connected sockets is prepared.
+- `playback.command`: host only, `{action, expected_revision, position_ms?}`.
+  Use the playback revision, not the room revision. Actions: `play`,
+  `pause`, `seek`. Only seek takes a position (integer 0 through 24000).
+  Pausing freezes the canonical position immediately. A seek during play
+  schedules a fresh start. The end is derived at 24000 ms. A stale revision
+  returns `conflict` and a snapshot. Wait for the snapshot before playing.
 - `chat.send`: `{body: string}`, 1 to 1000 characters after trimming.
 - `sync.request`: `{}`.
 - `ping`: `{client_time_ms: number}`, echoed by `pong` with `server_time_ms`.
