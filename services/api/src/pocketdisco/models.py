@@ -67,6 +67,20 @@ class Member(Base):
     joined_at_ms: Mapped[int] = mapped_column(BigInteger)
 
 
+class PlaybackCommit(Base):
+    __tablename__ = "playback_commits"
+    __table_args__ = (UniqueConstraint("room_id", "command_id", name="uq_playback_command"),)
+
+    room_id: Mapped[str] = mapped_column(ForeignKey("rooms.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    command_id: Mapped[str] = mapped_column(String(36))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    item_id: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(8))
+    anchor_position_ms: Mapped[int] = mapped_column(BigInteger)
+    anchor_server_time_ms: Mapped[int] = mapped_column(BigInteger)
+
+
 class Message(Base):
     __tablename__ = "chat_messages"
     __table_args__ = (
