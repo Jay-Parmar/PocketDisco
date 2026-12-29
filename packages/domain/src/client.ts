@@ -2,6 +2,7 @@ import {ClientError, clientError, inputText} from './errors.ts';
 import {defaultTimers, SessionTransport} from './http.ts';
 import type {HttpOptions, TimerApi} from './http.ts';
 import {applySnapshot} from './reducer.ts';
+import {PULSE_DURATION_MS} from './timeline.ts';
 import type {ClientState, RoomSnapshot, Session} from './types.ts';
 import {integer, object, parseInviteCode, parseServerEvent, parseSnapshot, parseUuid, ProtocolError, text} from './validation.ts';
 
@@ -189,10 +190,37 @@ export class RoomClient {
     });
   }
 
-  async setReady(ready: boolean): Promise<string> {
+  setReady(ready: boolean): Promise<string> {
+    return this.sendReady('member.ready', ready);
+  }
+
+  setPlaybackReady(ready: boolean): Promise<string> {
+    return this.sendReady('playback.ready', ready);
+  }
+
+  private sendReady(type: 'member.ready' | 'playback.ready', ready: boolean): Promise<string> {
     return this.action(async () => {
       if (typeof ready !== 'boolean') throw new ClientError('invalid_input', 'Readiness must be true or false.');
-      return this.sendConfirmed('member.ready', {ready});
+      return this.sendConfirmed(type, {ready});
+    });
+  }
+
+  controlPlayback(action: 'play' | 'pause' | 'seek', expectedRevision: number, positionMs?: number): Promise<string> {
+    return this.action(async () => {
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        throw new ClientError('invalid_input', 'Invalid playback revision.');
+      }
+      const payload = {action, expected_revision: expectedRevision};
+      if (action === 'seek') {
+        if (positionMs === undefined || !Number.isSafeInteger(positionMs) || positionMs < 0 || positionMs > PULSE_DURATION_MS) {
+          throw new ClientError('invalid_input', 'Choose a position within the demo.');
+        }
+        return this.sendConfirmed('playback.command', {...payload, position_ms: positionMs});
+      }
+      if ((action !== 'play' && action !== 'pause') || positionMs !== undefined) {
+        throw new ClientError('invalid_input', 'Invalid playback command.');
+      }
+      return this.sendConfirmed('playback.command', payload);
     });
   }
 
