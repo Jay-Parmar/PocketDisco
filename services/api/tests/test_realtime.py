@@ -160,6 +160,31 @@ def test_invalid_seek_rejected_without_revision_change(setup):
         assert receive_type(socket, "room.snapshot")["payload"]["playback"]["revision"] == 0
 
 
+def test_catalog_requires_readiness_for_the_selected_item(setup, settings):
+    client, headers, host, created = setup
+    assert "test_catalog" not in created["snapshot"]
+    settings.test_catalog = True
+    room_id = created["snapshot"]["room_id"]
+    value = ticket(client, headers, room_id)
+    with client.websocket_connect(f"/v1/realtime?ticket={value}") as socket:
+        snapshot = receive_type(socket, "room.snapshot")["payload"]
+        assert snapshot["test_catalog"] == "pocketdisco-cc0-test-v1"
+        item_id = "cc0-technological-messup-v1"
+        select = {"action": "select", "item_id": item_id, "expected_revision": 0}
+        socket.send_json(command("playback.command", select))
+        receive_type(socket, "command.ack")
+        socket.send_json(command("playback.ready", {"ready": True}))
+        assert receive_type(socket, "error")["payload"]["code"] == "conflict"
+        assert receive_type(socket, "room.snapshot")["payload"]["playback"]["item_id"] == item_id
+        socket.send_json(command("playback.ready", {"ready": True, "item_id": item_id}))
+        receive_type(socket, "command.ack")
+        socket.send_json(command("playback.command", {"action": "play", "expected_revision": 1}))
+        receive_type(socket, "command.ack")
+        restored = client.get(f"/v1/rooms/{room_id}/snapshot", headers=headers).json()
+        assert restored["playback"]["item_id"] == item_id
+        assert restored["playback"]["status"] == "playing"
+
+
 def test_invalid_chat_has_correlated_error_and_no_ack(setup):
     client, headers, host, created = setup
     value = ticket(client, headers, created["snapshot"]["room_id"])

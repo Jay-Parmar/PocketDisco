@@ -13,7 +13,7 @@ from .auth import now_ms
 from .errors import ApiError
 from .playback import PlaybackCommand
 from .rooms import snapshot_event
-from .schemas import ChatPayload, Command, PingPayload, ReadyPayload
+from .schemas import ChatPayload, Command, PingPayload, PlaybackReadyPayload, ReadyPayload
 
 logger = logging.getLogger(__name__)
 
@@ -133,8 +133,10 @@ class Connection:
             await self.rooms.set_ready(self.identity, self.room_id, payload.ready)
             await self.ack(command)
         elif command.type == "playback.ready":
-            payload = ReadyPayload.model_validate(command.payload)
-            await self.rooms.set_playback_ready(self.identity, self.room_id, self.id, payload.ready)
+            payload = PlaybackReadyPayload.model_validate(command.payload)
+            await self.rooms.set_playback_ready(
+                self.identity, self.room_id, self.id, payload.ready, payload.item_id
+            )
             await self.ack(command)
         elif command.type == "playback.command":
             payload = PlaybackCommand.model_validate(command.payload)

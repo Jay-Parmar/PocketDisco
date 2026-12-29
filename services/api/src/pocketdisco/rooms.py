@@ -8,7 +8,7 @@ from .config import Settings
 from .database import Database
 from .errors import ApiError
 from .models import Invite, Member, Message, PlaybackCommit, Room, User
-from .playback import Playback, PlaybackCommand
+from .playback import PULSE_ID, Playback, PlaybackCommand
 from .schemas import MemberView, MessageView, Snapshot
 
 
@@ -48,7 +48,11 @@ class Rooms:
             .order_by(PlaybackCommit.revision.desc())
             .limit(1)
         )
-        return Playback.model_validate(latest, from_attributes=True) if latest else Playback()
+        if latest is None:
+            return Playback()
+        if not self.settings.test_catalog and latest.item_id != PULSE_ID:
+            return Playback(revision=latest.revision)
+        return Playback.model_validate(latest, from_attributes=True)
 
     async def _snapshot(self, db, room: Room):
         await db.flush()
@@ -85,6 +89,7 @@ class Rooms:
             name=room.name,
             revision=room.revision,
             host_id=room.host_id,
+            test_catalog="pocketdisco-cc0-test-v1" if self.settings.test_catalog else None,
             playback=await self._playback(db, room.id),
             members=[
                 MemberView(
@@ -218,12 +223,16 @@ class Rooms:
         await self.publish(snapshot)
         return snapshot
 
-    async def set_playback_ready(self, identity: Identity, room_id, connection_id, ready):
+    async def set_playback_ready(
+        self, identity: Identity, room_id, connection_id, ready, item_id=PULSE_ID
+    ):
         async with self.database.transaction() as db:
             room = await self._room(db, room_id)
             await self._member(db, room_id, identity.user_id)
             if not await self.live.touch(room_id, identity.user_id, connection_id):
                 raise ApiError(409, "not_connected", "Reconnect before preparing playback.")
+            if ready and item_id != (await self._playback(db, room_id)).item_id:
+                raise ApiError(409, "conflict", "Track changed. Prepare the current track.")
             await self.live.set_playback_ready(room_id, identity.user_id, connection_id, ready)
             snapshot = await self._snapshot(db, room)
         await self.publish(snapshot)
@@ -248,12 +257,14 @@ class Rooms:
                     raise ApiError(409, "conflict", "Use a new playback command ID.")
             else:
                 current = await self._playback(db, room_id)
-                timeline = current.apply(command, now_ms())
+                timeline = current.apply(command, now_ms(), test_catalog=self.settings.test_catalog)
                 if timeline.status == "playing":
                     _, _, prepared = await self.live.presence(room_id)
                     if (identity.user_id, connection_id) not in prepared:
                         raise ApiError(409, "playback_not_ready", "Prepare audio before playing.")
                 await self.live.rate_limit(f"playback:{room_id}:{identity.user_id}", 20, 10)
+                if current.item_id != timeline.item_id:
+                    await self.live.clear_playback_ready(room_id)
                 db.add(
                     PlaybackCommit(
                         room_id=room_id,
