@@ -43,6 +43,7 @@ class Database:
                 await connection.run_sync(Base.metadata.create_all)
             else:
                 await connection.execute(text("SELECT 1 FROM users LIMIT 1"))
+                await connection.execute(text("SELECT 1 FROM playback_commits LIMIT 1"))
 
     async def close(self):
         await self.engine.dispose()

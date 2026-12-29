@@ -2,6 +2,8 @@ from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from pocketdisco.config import Settings
 from pocketdisco.database import Database
@@ -84,5 +86,17 @@ async def test_sqlite_keeps_its_own_connection_options(settings):
     try:
         await database.start()
         assert database.engine.sync_engine.hide_parameters is True
+    finally:
+        await database.close()
+
+
+async def test_startup_checks_for_playback_migration(settings):
+    database = Database(settings)
+    try:
+        async with database.engine.begin() as connection:
+            await connection.execute(text("CREATE TABLE users (id TEXT PRIMARY KEY)"))
+        database.local_test = False
+        with pytest.raises(OperationalError, match="playback_commits"):
+            await database.start()
     finally:
         await database.close()
