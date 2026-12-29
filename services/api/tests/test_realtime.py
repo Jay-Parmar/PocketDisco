@@ -99,6 +99,67 @@ def test_ping_and_snapshot_recovery(setup):
         assert receive_type(socket, "room.snapshot")["room_id"] == room_id
 
 
+def test_host_commit_fanout_and_conflict_recovery(setup):
+    client, headers, host, created = setup
+    room_id = created["snapshot"]["room_id"]
+    friend = client.post("/v1/auth/guest", json={"display_name": "Sam"}).json()
+    other_headers = {"Authorization": f"Bearer {friend['access_token']}"}
+    client.post(f"/v1/rooms/{created['invite_code']}/join", headers=other_headers, json={})
+    host_ticket = ticket(client, headers, room_id)
+    other_ticket = ticket(client, other_headers, room_id)
+    with (
+        client.websocket_connect(f"/v1/realtime?ticket={host_ticket}") as first,
+        client.websocket_connect(f"/v1/realtime?ticket={other_ticket}") as second,
+    ):
+        receive_type(first, "room.snapshot")
+        receive_type(second, "room.snapshot")
+        play = command("playback.command", {"action": "play", "expected_revision": 0})
+        first.send_json(play)
+        assert receive_type(first, "error")["payload"]["code"] == "playback_not_ready"
+        second.send_json(play)
+        assert receive_type(second, "error")["payload"]["code"] == "host_only"
+
+        ready = command("playback.ready", {"ready": True})
+        first.send_json(ready)
+        assert receive_type(first, "command.ack")["payload"]["command_id"] == ready["command_id"]
+        members = receive_type(second, "room.snapshot")["payload"]["members"]
+        assert next(member for member in members if member["role"] == "host")["playback_ready"]
+
+        first.send_json(play)
+        assert receive_type(first, "command.ack")["payload"]["command_id"] == play["command_id"]
+        event = receive_type(second, "room.snapshot")
+        playback = event["payload"]["playback"]
+        assert playback["revision"] == 1
+        assert playback["status"] == "playing"
+        first.send_json(play)
+        receive_type(first, "command.ack")
+        stale = command("playback.command", {"action": "pause", "expected_revision": 0})
+        first.send_json(stale)
+        error = receive_type(first, "error")["payload"]
+        assert error["code"] == "conflict"
+        assert error["command_id"] == stale["command_id"]
+        assert receive_type(first, "room.snapshot")["payload"]["playback"] == playback
+        first.send_json(command("playback.command", {"action": "pause", "expected_revision": 1}))
+        receive_type(first, "command.ack")
+        assert receive_type(second, "room.snapshot")["payload"]["playback"]["status"] == "paused"
+
+
+def test_invalid_seek_rejected_without_revision_change(setup):
+    client, headers, host, created = setup
+    value = ticket(client, headers, created["snapshot"]["room_id"])
+    with client.websocket_connect(f"/v1/realtime?ticket={value}") as socket:
+        receive_type(socket, "room.snapshot")
+        invalid = command(
+            "playback.command", {"action": "seek", "expected_revision": 0, "position_ms": -1}
+        )
+        socket.send_json(invalid)
+        error = receive_type(socket, "error")["payload"]
+        assert error["code"] == "invalid_command"
+        assert error["command_id"] == invalid["command_id"]
+        socket.send_json(command("sync.request"))
+        assert receive_type(socket, "room.snapshot")["payload"]["playback"]["revision"] == 0
+
+
 def test_invalid_chat_has_correlated_error_and_no_ack(setup):
     client, headers, host, created = setup
     value = ticket(client, headers, created["snapshot"]["room_id"])

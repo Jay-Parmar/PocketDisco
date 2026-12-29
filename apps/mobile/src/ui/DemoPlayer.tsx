@@ -65,7 +65,7 @@ export function DemoPlayerCard({
         </View>
       </View>
       <Text style={styles.notice}>
-        Only this phone will play. Room playback is not connected yet.
+        Only this phone will play. This preview does not follow the room.
       </Text>
       <View style={styles.progressBlock}>
         <View

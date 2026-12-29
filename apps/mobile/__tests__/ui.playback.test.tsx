@@ -39,7 +39,7 @@ test('labels local demo audio without promising room synchronization', async () 
   const text = JSON.stringify(screen.toJSON());
   expect(text).toContain('Pocket pulse');
   expect(text).toContain('Only this phone will play.');
-  expect(text).toContain('Room playback is not connected yet.');
+  expect(text).toContain('This preview does not follow the room.');
   expect(controls.play).not.toHaveBeenCalled();
   await act(async () => button('demo-play-pause').props.onPress());
   expect(controls.play).toHaveBeenCalledTimes(1);

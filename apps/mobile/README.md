@@ -50,8 +50,12 @@ clears its old connection error without hiding storage or chat failures.
 [The smoke loops](../../tools/mobile_e2e/README.md) cover two-device local tests
 and a three-device deployed-backend run with explicit device selection.
 Local SQLite tests are separate from the real PostgreSQL/Redis CI job.
-The app has private rooms, chat and a local generated-audio preview. Shared
-room playback is not connected yet.
+For a [shared playback test](../../docs/08-mobile-alpha.md#shared-playback-increment),
+use the updated API and two clients in one private room. Open Audio on both
+devices and choose **Join room audio**. Wait for both to be ready. On the
+host, tap **Play for everyone**. Check pause, seek and replay. Stop listening
+on one device, then rejoin mid-track to check catch-up. Keep both foregrounded.
+The offline Welcome sound check and local preview play on one device only.
 
 ## Nearby audio test
 

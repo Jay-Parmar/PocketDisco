@@ -63,6 +63,7 @@ function RoomApp() {
   return (
     <RoomScreen
       room={snapshot}
+      audioClient={app.audioClient}
       currentUserId={session.user.id}
       inviteCode={inviteCode ?? undefined}
       connectionStatus={app.state.connection}

@@ -171,6 +171,60 @@ test('readiness and chat wait for server state and have distinct command IDs', a
   assert.equal(client.getState().snapshot!.messages.length, 1);
 });
 
+test('playback controls use the playback revision and wait for an authoritative snapshot', async t => {
+  const {client, connect} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  const playback = {
+    item_id: 'generated-pulse', status: 'paused', revision: 0,
+    anchor_position_ms: 0, anchor_server_time_ms: 0,
+  };
+  const event = snapshotEvent(7);
+  socket.receive({...event, payload: {...event.payload, playback}});
+  await confirm(socket, client.setPlaybackReady(true));
+  assert.equal(socket.sent.at(-1).type, 'playback.ready');
+  assert.deepEqual(socket.sent.at(-1).payload, {ready: true});
+  for (const action of ['play', 'pause'] as const) {
+    await confirm(socket, client.controlPlayback(action, 0));
+    assert.equal(socket.sent.at(-1).type, 'playback.command');
+    assert.deepEqual(socket.sent.at(-1).payload, {action, expected_revision: 0});
+  }
+  await confirm(socket, client.controlPlayback('seek', 0, 24000));
+  assert.deepEqual(socket.sent.at(-1).payload, {action: 'seek', expected_revision: 0, position_ms: 24000});
+  assert.deepEqual(client.getState().snapshot?.playback, playback);
+});
+
+test('invalid playback positions and revisions never reach the socket', async t => {
+  const {client, connect} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  const count = socket.sent.length;
+  for (const position of [undefined, -1, 0.5, 24001, Infinity, NaN]) {
+    await assert.rejects(client.controlPlayback('seek', 0, position), {code: 'invalid_input'});
+  }
+  for (const revision of [-1, 0.1, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(client.controlPlayback('pause', revision), {code: 'invalid_input'});
+  }
+  await assert.rejects(client.controlPlayback('play', 1, 200), {code: 'invalid_input'});
+  await assert.rejects(client.controlPlayback('jump', 1), {code: 'invalid_input'});
+  await assert.rejects(client.setPlaybackReady(1), {code: 'invalid_input'});
+  assert.equal(socket.sent.length, count);
+});
+
+test('a playback conflict rejects only the command and accepts room recovery', async t => {
+  const {client, connect} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  const stale = client.controlPlayback('pause', 0);
+  socket.receive({v: 1, type: 'error', payload: {
+    code: 'conflict', message: 'Timeline changed.', command_id: socket.sent.at(-1).command_id,
+  }});
+  await assert.rejects(stale, {code: 'conflict'});
+  socket.receive(snapshotEvent(6));
+  assert.equal(client.getState().connection, 'connected');
+  assert.equal(client.getState().snapshot?.revision, 6);
+});
+
 test('stale revisions cannot overwrite the latest room', async t => {
   const {client, connect} = setup(t);
   await client.createRoom('Evening room');
@@ -406,6 +460,61 @@ test('heartbeat detects half-open connections and ping uses no persisted queue',
   timers.advance(15_000);
   assert.equal(client.getState().connection, 'reconnecting');
   assert.equal(socket.closed, true);
+});
+
+test('clock samples match distinct echoes even with overlapping heartbeats', async t => {
+  const {client, connect, timers} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  timers.advance(15_000);
+  const first = client.sampleClock();
+  const second = client.sampleClock();
+  const pings = socket.sent.filter(command => command.type === 'ping');
+  const ids = pings.map(command => command.payload.client_time_ms);
+  assert.equal(new Set(ids).size, 3);
+  const pong = (index: number, serverMs: number) => socket.receive({
+    v: 1, type: 'pong', server_time_ms: serverMs, payload: pings[index].payload,
+  });
+  socket.receive({v: 1, type: 'pong', server_time_ms: 500});
+  socket.ack();
+  pong(0, 900);
+  pong(2, 1400);
+  pong(2, 1500);
+  pong(1, 1300);
+  assert.deepEqual(await Promise.all([first, second]), [1300, 1400]);
+  assert.equal(timers.pending.size, 1);
+});
+
+test('clock timeout ignores a late pong and leaves the room usable', async t => {
+  const {client, connect, timers} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  const expired = client.sampleClock();
+  const old = socket.sent.at(-1).payload;
+  timers.advance(2500);
+  await assert.rejects(expired, {code: 'clock_timeout'});
+  const retry = client.sampleClock();
+  socket.receive({v: 1, type: 'pong', server_time_ms: 7000, payload: old});
+  socket.receive({v: 1, type: 'pong', server_time_ms: 7001, payload: socket.sent.at(-1).payload});
+  assert.equal(await retry, 7001);
+  assert.equal(client.getState().connection, 'connected');
+  assert.equal(client.getState().error, null);
+});
+
+test('clock requests reject on server error and disconnect without leaving timers', async t => {
+  const {client, connect, timers} = setup(t);
+  await assert.rejects(client.sampleClock(), {code: 'not_connected'});
+  await client.createRoom('Evening room');
+  const socket = connect();
+  const limited = client.sampleClock();
+  socket.receive({v: 1, type: 'error', payload: {
+    code: 'rate_limited', message: 'Wait.', command_id: socket.sent.at(-1).command_id,
+  }});
+  await assert.rejects(limited, {code: 'rate_limited'});
+  const clock = client.sampleClock();
+  client.disconnect();
+  await assert.rejects(clock);
+  assert.equal(timers.pending.size, 0);
 });
 
 test('initial snapshot timeout reconnects instead of enabling stale controls', async t => {

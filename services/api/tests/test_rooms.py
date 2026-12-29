@@ -9,6 +9,7 @@ from pocketdisco.auth import Auth
 from pocketdisco.errors import ApiError
 from pocketdisco.live import MemoryLive
 from pocketdisco.models import Invite, Message
+from pocketdisco.playback import Playback, PlaybackCommand
 from pocketdisco.rooms import Rooms
 
 
@@ -28,6 +29,7 @@ async def test_create_private_room(room_setup):
     rooms, live, host, friend, snapshot, invite = room_setup
     assert snapshot.name == "Friday night"
     assert snapshot.provider == "generated_demo"
+    assert snapshot.playback == Playback()
     assert snapshot.host_id == host.user_id
     assert snapshot.revision == 1
     assert len(invite) == 12
@@ -107,6 +109,100 @@ async def test_expired_presence_changes_snapshot_revision(room_setup):
     expired = await rooms.snapshot(host, snapshot.room_id)
     assert expired.revision > connected.revision
     assert not expired.members[0].connected
+
+
+async def test_playback_ready_does_not_follow_reconnect(room_setup):
+    rooms, live, host, friend, snapshot, invite = room_setup
+    room_id = snapshot.room_id
+    connected = await rooms.connect(host, room_id, "one")
+    ready = await rooms.set_playback_ready(host, room_id, "one", True)
+    assert ready.members[0].playback_ready
+    assert not ready.members[0].ready
+    assert ready.revision > connected.revision
+    repeated = await rooms.set_playback_ready(host, room_id, "one", True)
+    assert repeated.revision == ready.revision
+    await rooms.connect(host, room_id, "two")
+    await rooms.disconnect(host, room_id, "one")
+    fresh = await rooms.snapshot(host, room_id)
+    assert not fresh.members[0].playback_ready
+    assert fresh.revision > ready.revision
+    with pytest.raises(ApiError) as error:
+        await rooms.set_playback_ready(host, room_id, "one", True)
+    assert error.value.code == "not_connected"
+
+
+async def test_playback_host_must_prepare_the_controlling_connection(room_setup):
+    rooms, live, host, friend, snapshot, invite = room_setup
+    room_id = snapshot.room_id
+    await rooms.connect(host, room_id, "one")
+    await rooms.connect(host, room_id, "two")
+    await rooms.set_ready(host, room_id, True)
+    await rooms.set_playback_ready(host, room_id, "two", True)
+    play = PlaybackCommand(action="play", expected_revision=0)
+    with pytest.raises(ApiError) as error:
+        await rooms.control(host, room_id, "one", str(uuid4()), play)
+    assert error.value.code == "playback_not_ready"
+    assert (await rooms.snapshot(host, room_id)).playback == Playback()
+
+
+async def test_playback_recovers_after_host_handoff(room_setup, database, settings):
+    rooms, live, host, friend, snapshot, invite = room_setup
+    room_id = snapshot.room_id
+    await rooms.connect(host, room_id, "one")
+    await rooms.set_playback_ready(host, room_id, "one", True)
+    play = PlaybackCommand(action="play", expected_revision=0)
+    started = await rooms.control(host, room_id, "one", str(uuid4()), play)
+    assert started.playback.revision == 1
+    assert started.playback.status == "playing"
+    late = await rooms.join(friend, invite)
+    assert late.playback == started.playback
+    await rooms.connect(friend, room_id, "two")
+    pause = PlaybackCommand(action="pause", expected_revision=1)
+    with pytest.raises(ApiError) as error:
+        await rooms.control(friend, room_id, "two", str(uuid4()), pause)
+    assert error.value.code == "host_only"
+    await rooms.leave(host, room_id)
+    recovered = Rooms(database, MemoryLive(settings), settings)
+    saved = await recovered.connect(friend, room_id, "three")
+    assert saved.playback == started.playback
+    paused = await recovered.control(friend, room_id, "three", str(uuid4()), pause)
+    assert paused.playback.status == "paused"
+    assert paused.playback.revision == 2
+
+
+async def test_playback_idempotent_after_newer_seek(room_setup):
+    rooms, live, host, friend, snapshot, invite = room_setup
+    room_id = snapshot.room_id
+    await rooms.connect(host, room_id, "one")
+    await rooms.set_playback_ready(host, room_id, "one", True)
+    command_id = str(uuid4())
+    play = PlaybackCommand(action="play", expected_revision=0)
+    results = await asyncio.gather(
+        *(rooms.control(host, room_id, "one", command_id, play) for _ in range(3))
+    )
+    assert len({result.revision for result in results}) == 1
+    assert all(result.playback.revision == 1 for result in results)
+    seek = PlaybackCommand(action="seek", expected_revision=1, position_ms=5000)
+    latest = await rooms.control(host, room_id, "one", str(uuid4()), seek)
+    assert latest.playback.anchor_position_ms == 5000
+    assert latest.playback.status == "playing"
+    assert await rooms.control(host, room_id, "one", command_id, play) == latest
+
+
+async def test_concurrent_controls_commit_once(room_setup):
+    rooms, live, host, friend, snapshot, invite = room_setup
+    room_id = snapshot.room_id
+    await rooms.connect(host, room_id, "one")
+    actions = [
+        PlaybackCommand(action="seek", expected_revision=0, position_ms=point)
+        for point in (2000, 5000)
+    ]
+    results = await asyncio.gather(
+        *(rooms.control(host, room_id, "one", str(uuid4()), action) for action in actions),
+        return_exceptions=True,
+    )
+    assert [error.code for error in results if isinstance(error, ApiError)] == ["conflict"]
+    assert (await rooms.snapshot(host, room_id)).playback.revision == 1
 
 
 async def test_duplicate_chat_is_inserted_once(room_setup, database):

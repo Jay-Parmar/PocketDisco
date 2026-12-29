@@ -4,6 +4,28 @@
 and Android multi-output experiment PRs into main. Those experiment merges
 do not establish acoustic synchronization or product playback readiness.
 
+## Shared playback checkpoint: 2026-12-29
+
+[PR 14](https://github.com/Jay-Parmar/PocketDisco/pull/14) is merged.
+[PR 15](https://github.com/Jay-Parmar/PocketDisco/pull/15) connects the
+[room timeline](08-mobile-alpha.md#shared-playback-increment) to the native
+player. This supersedes the local-only status in the older entries below.
+Run the API migration before updating the backend. The phone tests used
+the local USB test API, not the deployed server.
+
+The signed Android internal build passed 17 checks on a POCO running
+Android 14 with a WebSocket test peer. Joining stayed silent until audio
+opt-in and a host command. Pause, seek to six seconds, resume, opt-out,
+late catch-up, host handoff, phone controls and clean exit passed.
+The first attempt stopped when the moving playhead prevented an idle
+screen read. The rerun sampled progress from the bar during playback and
+checked native player activity separately.
+
+The control peer did not play audio. These checks do not measure the
+delay between speakers. The [release gates](08-mobile-alpha.md#release-gates)
+remain open. Keep internal artifacts and test reports under
+`.local-tools/timeline-e2e/`.
+
 ## UI and device-test checkpoint: 2026-10-14
 
 The [current UI checkpoint](14-mobile-ui-walkthrough.md) records runtime
@@ -197,9 +219,8 @@ The control API never serves or redistributes music.
 
 ## Remaining before release
 
-1. Connect the Kotlin player to the shared playback timeline: server/native
-   clock estimation, room prepare/commit, play/pause/seek, late join, reconnect,
-   drift measurement and correction. The local preview does not perform these.
+1. Validate the shared timeline under changing network delay, reconnects and
+   extended playback. The bundled 24-second test is not a launch catalog.
 2. Audible synchronization tests on two physical phones. An emulator cannot
    establish speaker or Bluetooth output skew. Multi-output Bluetooth remains
    hardware/platform gated and is not implemented in this product app.

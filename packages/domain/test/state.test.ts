@@ -18,6 +18,25 @@ test('older and duplicate revisions leave state unchanged', () => {
   assert.equal(reduceRoom(current, snapshotEvent(3)), current);
 });
 
+test('room playback and audio readiness are optional on older servers', () => {
+  const playback = {
+    item_id: 'generated-pulse', status: 'playing', revision: 2,
+    anchor_position_ms: 5000, anchor_server_time_ms: 12000,
+  };
+  const members = [{...snapshot().members[0], playback_ready: true}];
+  const wire = {...snapshot(5), members, playback};
+  assert.deepEqual(parseSnapshot(snapshot()), snapshot());
+  assert.deepEqual(parseSnapshot(wire), wire);
+  assert.notEqual(parseSnapshot(wire).playback, playback);
+  assert.throws(() => parseSnapshot({...wire, members: [{...members[0], playback_ready: 1}]}), ProtocolError);
+  for (const change of [
+    {item_id: 'other'}, {status: 'waiting'}, {revision: -1}, {anchor_position_ms: -1},
+    {anchor_position_ms: 24001}, {anchor_server_time_ms: 1.5},
+  ]) {
+    assert.throws(() => parseSnapshot({...wire, playback: {...playback, ...change}}), ProtocolError);
+  }
+});
+
 test('a complete snapshot closes any revision gap', () => {
   const next = snapshotEvent(12);
   assert.equal(reduceRoom(snapshot(2), next), next.payload);
@@ -90,6 +109,16 @@ test('hello chooses bounded heartbeat intervals', () => {
   assert.deepEqual(parseServerEvent({v: 1, type: 'hello'}), {v: 1, type: 'hello', heartbeat_interval_ms: 15000});
   assert.equal(parseServerEvent({v: 1, type: 'hello', payload: {heartbeat_interval_ms: 5000}}).type, 'hello');
   assert.throws(() => parseServerEvent({v: 1, type: 'hello', payload: {heartbeat_interval_ms: 0}}), ProtocolError);
+});
+
+test('pong keeps a valid echo and accepts legacy heartbeats without one', () => {
+  const pong = {v: 1, type: 'pong', server_time_ms: 1234};
+  const echoed = {...pong, payload: {client_time_ms: 0}};
+  assert.deepEqual(parseServerEvent(pong), pong);
+  assert.deepEqual(parseServerEvent(echoed), echoed);
+  for (const id of ['1', 1.5, -1, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseServerEvent({...pong, payload: {client_time_ms: id}}), ProtocolError);
+  }
 });
 
 test('command acknowledgements and errors validate their correlation IDs', () => {

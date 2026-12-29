@@ -96,8 +96,74 @@ test('shows live members, roles, and their actual ready states', async () => {
     screen.root.findByProps({ testID: 'member-rae' }).props.accessibilityLabel,
   ).toBe('Rae, listener, Away');
   expect(JSON.stringify(screen.toJSON())).toContain(
-    'Room playback is not connected yet.',
+    'Only this phone will play.',
   );
+  expect(button('room-sync-toggle')).toBeUndefined();
+});
+
+async function renderAudio(currentUserId: string) {
+  AppState.currentState = 'active';
+  const audioClient = {
+    getState: jest.fn().mockReturnValue({ connection: 'connected' }),
+    sampleClock: jest.fn().mockResolvedValue(100000),
+    setPlaybackReady: jest.fn().mockResolvedValue('ack'),
+    controlPlayback: jest.fn().mockResolvedValue('ack'),
+  };
+  await render({
+    audioClient,
+    currentUserId,
+    room: {
+      ...room,
+      members: room.members.map(member => ({
+        ...member,
+        playback_ready: member.ready,
+      })),
+      playback: {
+        item_id: 'generated-pulse',
+        status: 'paused',
+        revision: 2,
+        anchor_position_ms: 3000,
+        anchor_server_time_ms: 100000,
+      },
+    },
+  });
+  await press('room-nav-audio');
+  return audioClient;
+}
+
+test('only joined audio hosts can play and seek the room demo', async () => {
+  const client = await renderAudio('sam');
+  expect(client.sampleClock).not.toHaveBeenCalled();
+  expect(button('demo-play-pause')).toBeDefined();
+  expect(button('room-sync-play-pause')).toBeUndefined();
+  expect(JSON.stringify(screen.toJSON())).toContain('1 of 2 ready');
+  await press('room-sync-toggle');
+  expect(client.setPlaybackReady).toHaveBeenCalledWith(true);
+  expect(button('demo-play-pause')).toBeUndefined();
+  expect(
+    screen.root.findByProps({ testID: 'room-sync-status' }).props.children,
+  ).toBe('Paused');
+  expect(
+    screen.root.findByProps({ testID: 'room-sync-progress' }).props
+      .accessibilityValue.text,
+  ).toBe('0:03 of 0:24');
+  await press('room-sync-play-pause');
+  expect(client.controlPlayback).toHaveBeenCalledWith('play', 2, undefined);
+  await press('room-sync-seek-forward');
+  expect(client.controlPlayback).toHaveBeenCalledWith('seek', 2, 8000);
+  await press('room-sync-seek-back');
+  expect(client.controlPlayback).toHaveBeenCalledWith('seek', 2, 0);
+});
+
+test('listeners can stop following the host without changing the room', async () => {
+  const client = await renderAudio('lee');
+  await press('room-sync-toggle');
+  expect(button('room-sync-play-pause')).toBeUndefined();
+  expect(button('room-sync-seek-forward')).toBeUndefined();
+  await press('room-sync-toggle');
+  expect(client.setPlaybackReady).toHaveBeenLastCalledWith(false);
+  expect(client.controlPlayback).not.toHaveBeenCalled();
+  expect(button('demo-play-pause')).toBeDefined();
 });
 
 test('keeps connection, room shortcuts and leaving outside the scrolled content', async () => {

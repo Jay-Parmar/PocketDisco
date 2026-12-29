@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from .playback import Playback
+
 DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 RoomName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Token = Annotated[str, StringConstraints(min_length=32, max_length=128)]
@@ -56,6 +58,7 @@ class MemberView(BaseModel):
     display_name: str
     role: Literal["host", "listener"]
     ready: bool
+    playback_ready: bool
     connected: bool
 
 
@@ -73,13 +76,16 @@ class Snapshot(BaseModel):
     revision: int
     provider: Literal["generated_demo"] = "generated_demo"
     host_id: str
+    playback: Playback
     members: list[MemberView]
     messages: list[MessageView]
 
 
 class Command(BaseModel):
     v: Literal[1]
-    type: Literal["member.ready", "chat.send", "sync.request", "ping"]
+    type: Literal[
+        "member.ready", "playback.ready", "playback.command", "chat.send", "sync.request", "ping"
+    ]
     command_id: UUID
     payload: dict = Field(default_factory=dict)
 

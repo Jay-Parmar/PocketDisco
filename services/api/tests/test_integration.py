@@ -11,6 +11,7 @@ from pocketdisco.config import Settings
 from pocketdisco.database import Database
 from pocketdisco.errors import ApiError
 from pocketdisco.live import RedisLive
+from pocketdisco.playback import PlaybackCommand
 from pocketdisco.rooms import Rooms
 
 pytestmark = pytest.mark.integration
@@ -89,11 +90,12 @@ async def test_real_presence_expiry_clears_ready(real_stores):
     database, live = real_stores
     await live.connect("room", "user", "a")
     await live.set_ready("room", "user", True)
+    await live.set_playback_ready("room", "user", "a", True)
     assert await live.touch("room", "user", "a")
-    assert await live.presence("room") == ({"user"}, {"user"})
+    assert await live.presence("room") == ({"user"}, {"user"}, {("user", "a")})
     await live.redis.zadd(live.key("room:room:connections"), {"user:a": 0})
     assert not await live.touch("room", "user", "a")
-    assert await live.presence("room") == (set(), set())
+    assert await live.presence("room") == (set(), set(), set())
 
 
 async def test_real_rate_limit_is_atomic(real_stores):
@@ -118,6 +120,36 @@ async def test_real_concurrent_chat_is_idempotent(real_stores, integration_setti
     )
     assert {result.revision for result in results} == {2}
     assert all(len(result.messages) == 1 for result in results)
+
+
+async def test_real_playback_serializes_across_workers(real_stores, integration_settings):
+    database, live = real_stores
+    auth = Auth(database, integration_settings)
+    session = await auth.guest("Host")
+    host = await auth.authenticate(session.access_token)
+    first = Rooms(database, live, integration_settings)
+    snapshot, _ = await first.create(host, "Playback")
+    room_id = snapshot.room_id
+    await first.connect(host, room_id, "one")
+    await first.set_playback_ready(host, room_id, "one", True)
+    other_store = RedisLive(integration_settings)
+    second = Rooms(database, other_store, integration_settings)
+    try:
+        play = PlaybackCommand(action="play", expected_revision=0)
+        command_id = str(uuid4())
+        commits = await asyncio.gather(
+            first.control(host, room_id, "one", command_id, play),
+            second.control(host, room_id, "one", command_id, play),
+        )
+        assert commits[0] == commits[1]
+        assert commits[0].playback.revision == 1
+        assert commits[0].playback.status == "playing"
+        await first.disconnect(host, room_id, "one")
+        recovered = await second.snapshot(host, room_id)
+        assert not recovered.members[0].playback_ready
+        assert recovered.playback == commits[0].playback
+    finally:
+        await other_store.close()
 
 
 async def test_real_capacity_lock_prevents_overfill(real_stores, integration_settings):

@@ -1,4 +1,5 @@
-import type {ChatMessage, RoomMember, RoomSnapshot, ServerEvent, Session} from './types.ts';
+import {PULSE_DURATION_MS} from './timeline.ts';
+import type {ChatMessage, RoomMember, RoomPlayback, RoomSnapshot, ServerEvent, Session} from './types.ts';
 
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -49,7 +50,24 @@ function member(value: unknown): RoomMember {
     display_name: text(data.display_name, 40),
     role: data.role,
     ready: boolean(data.ready),
+    ...(data.playback_ready === undefined ? {} : {playback_ready: boolean(data.playback_ready)}),
     connected: boolean(data.connected),
+  };
+}
+
+function playback(value: unknown): RoomPlayback {
+  const data = object(value);
+  const position = integer(data.anchor_position_ms);
+  if (data.item_id !== 'generated-pulse' || position > PULSE_DURATION_MS
+    || (data.status !== 'playing' && data.status !== 'paused')) {
+    throw new ProtocolError();
+  }
+  return {
+    item_id: data.item_id,
+    revision: integer(data.revision),
+    status: data.status,
+    anchor_position_ms: position,
+    anchor_server_time_ms: integer(data.anchor_server_time_ms),
   };
 }
 
@@ -98,6 +116,7 @@ export function parseSnapshot(value: unknown): RoomSnapshot {
     name: text(data.name, 80),
     revision: integer(data.revision),
     provider: data.provider,
+    ...(data.playback === undefined ? {} : {playback: playback(data.playback)}),
     host_id: host,
     members,
     messages,
@@ -129,8 +148,13 @@ export function parseServerEvent(value: unknown): ServerEvent {
       if (interval < 1000 || interval > 60_000) throw new ProtocolError();
       return {v: 1, type: 'hello', heartbeat_interval_ms: interval};
     }
-    case 'pong':
-      return {v: 1, type: 'pong', server_time_ms: integer(data.server_time_ms)};
+    case 'pong': {
+      const echo = data.payload === undefined ? undefined : object(data.payload).client_time_ms;
+      return {
+        v: 1, type: 'pong', server_time_ms: integer(data.server_time_ms),
+        ...(echo === undefined ? {} : {payload: {client_time_ms: integer(echo)}}),
+      };
+    }
     case 'command.ack':
       return {v: 1, type: 'command.ack', payload: {command_id: parseUuid(object(data.payload).command_id)}};
     case 'error': {

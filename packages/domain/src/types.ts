@@ -15,6 +15,7 @@ export type RoomMember = {
   display_name: string;
   role: 'host' | 'listener';
   ready: boolean;
+  playback_ready?: boolean;
   connected: boolean;
 };
 
@@ -26,11 +27,20 @@ export type ChatMessage = {
   created_at_ms: number;
 };
 
+export type RoomPlayback = {
+  item_id: 'generated-pulse';
+  revision: number;
+  status: 'playing' | 'paused';
+  anchor_position_ms: number;
+  anchor_server_time_ms: number;
+};
+
 export type RoomSnapshot = {
   room_id: string;
   name: string;
   revision: number;
   provider: 'generated_demo';
+  playback?: RoomPlayback;
   host_id: string;
   members: RoomMember[];
   messages: ChatMessage[];
@@ -53,6 +63,7 @@ export type ServerEvent = SnapshotEvent | {
   v: 1;
   type: 'pong';
   server_time_ms: number;
+  payload?: {client_time_ms: number};
 } | {
   v: 1;
   type: 'command.ack';
