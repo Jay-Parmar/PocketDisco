@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { RoomClient } from '../../../packages/domain/src/client';
+import { ClientError } from '../../../packages/domain/src/errors';
 import type { ClientState } from '../../../packages/domain/src/types';
 import DeviceSession from './native/NativeDeviceSession';
 import { readSavedSession } from './session';
+import type { SavedSession } from './session';
 
 type LocalError = { message: string; connectionClient?: RoomClient };
 
@@ -13,15 +15,14 @@ function message(error: unknown) {
     : 'Something went wrong. Please try again.';
 }
 
-function roomUnavailable(error: ClientState['error']) {
+function roomUnavailable(error: unknown) {
   return (
-    error !== null &&
-    (('status' in error &&
-      typeof error.status === 'number' &&
-      [403, 404, 410].includes(error.status)) ||
+    error instanceof ClientError &&
+    ([403, 404, 410].includes(error.status ?? 0) ||
       [
         'room_unavailable',
         'not_member',
+        'not_a_member',
         'room_closed',
         'room_not_found',
         'forbidden',
@@ -84,12 +85,9 @@ export function useMobileRoom() {
     );
   }
 
-  function persist(
-    next: ClientState,
-    url = currentUrl.current,
-  ): Promise<void> {
+  function persist(next: ClientState): Promise<void> {
     if (hydrating.current) return Promise.resolve();
-    if (next.session === null || roomUnavailable(next.error)) {
+    if (next.session === null) {
       clearSavedRoom();
     } else if (next.snapshot) {
       savedRoomId.current = next.snapshot.room_id;
@@ -98,12 +96,16 @@ export function useMobileRoom() {
     } else if (hadSnapshot.current) {
       clearSavedRoom();
     }
-    const record = JSON.stringify({
-      baseUrl: url,
+    return queueSave({
+      baseUrl: currentUrl.current,
       session: next.session,
       roomId: savedRoomId.current,
       inviteCode: savedInvite.current,
     });
+  }
+
+  function queueSave(saved: SavedSession): Promise<void> {
+    const record = JSON.stringify(saved);
     if (record === lastQueued.current) return writes.current;
     lastQueued.current = record;
     const operation = writes.current
@@ -148,10 +150,18 @@ export function useMobileRoom() {
       if (client.getState().snapshot) {
         await client.reconnect();
       } else if (savedRoomId.current && client.getState().session) {
-        await client.resumeRoom(
-          savedRoomId.current,
-          savedInvite.current ?? undefined,
-        );
+        try {
+          await client.resumeRoom(
+            savedRoomId.current,
+            savedInvite.current ?? undefined,
+          );
+        } catch (failure) {
+          if (client === clientRef.current && roomUnavailable(failure)) {
+            clearSavedRoom();
+            await persist(client.getState());
+          }
+          throw failure;
+        }
       } else {
         return;
       }
@@ -193,6 +203,8 @@ export function useMobileRoom() {
       const client = clientRef.current!;
       if (!foreground.current) {
         client.disconnect();
+      } else if (savedRoomId.current && !client.getState().snapshot) {
+        run('room', () => connectCurrent(client), client);
       } else {
         connectCurrent(client).catch(failure => {
           if (isCurrent()) connectionFailed(client, failure);
@@ -255,7 +267,7 @@ export function useMobileRoom() {
     task: () => Promise<T>,
     connectionClient?: RoomClient,
   ): Promise<T | undefined> {
-    if (actionPending.current || booting) return;
+    if (actionPending.current || !readyToResume.current) return;
     actionPending.current = true;
     setBusy(kind);
     if (!connectionClient) setError(null);
@@ -263,6 +275,8 @@ export function useMobileRoom() {
       return await task();
     } catch (failure) {
       if (connectionClient) connectionFailed(connectionClient, failure);
+      else if (kind !== 'room' && savedRoomId.current)
+        connectionFailed(clientRef.current!, failure);
       else if (active.current) setError({ message: message(failure) });
     } finally {
       actionPending.current = false;
@@ -270,14 +284,50 @@ export function useMobileRoom() {
     }
   }
 
-  async function identify(displayName: string) {
-    const client = clientRef.current!;
-    if (client.getState().session?.user.display_name !== displayName) {
-      clearSavedRoom();
+  async function enterRoom(
+    displayName: string,
+    enter: (client: RoomClient) => Promise<unknown>,
+  ) {
+    const previous = clientRef.current!;
+    const session = previous.getState().session;
+    const newGuest = session?.user.display_name !== displayName;
+    // Signing in clears the client's credentials before the request completes.
+    const client =
+      newGuest && savedRoomId.current
+        ? createClient(currentUrl.current)
+        : previous;
+    if (newGuest) {
       await client.guest(displayName);
-      await persist(client.getState());
+      if (client === previous) await persist(client.getState());
+      if (!active.current || previous !== clientRef.current) return;
     }
-    return client;
+    const generation = foregroundGeneration.current;
+    await enter(client);
+    if (!active.current || previous !== clientRef.current) {
+      client.disconnect();
+      return;
+    }
+    if (!foreground.current) client.disconnect();
+    if (client !== previous) {
+      const next = client.getState();
+      if (!next.snapshot) {
+        throw new Error(
+          next.error?.message ?? 'This room is no longer available.',
+        );
+      }
+      attach(client, currentUrl.current);
+    }
+    await persist(client.getState());
+    if (
+      active.current &&
+      client === clientRef.current &&
+      foreground.current &&
+      generation !== foregroundGeneration.current &&
+      client.getState().snapshot &&
+      client.getState().connection === 'offline'
+    ) {
+      await connectCurrent(client);
+    }
   }
 
   return {
@@ -300,19 +350,13 @@ export function useMobileRoom() {
       setDismissedError(state.error);
     },
     create: (displayName: string, roomName: string) =>
-      run('creating', async () => {
-        clearSavedRoom();
-        const client = await identify(displayName);
-        await client.createRoom(roomName);
-        await persist(client.getState());
-      }),
+      run('creating', () =>
+        enterRoom(displayName, client => client.createRoom(roomName)),
+      ),
     join: (displayName: string, inviteCode: string) =>
-      run('joining', async () => {
-        clearSavedRoom();
-        const client = await identify(displayName);
-        await client.joinRoom(inviteCode);
-        await persist(client.getState());
-      }),
+      run('joining', () =>
+        enterRoom(displayName, client => client.joinRoom(inviteCode)),
+      ),
     leave: () =>
       run('room', async () => {
         await clientRef.current!.leaveRoom();
@@ -345,16 +389,21 @@ export function useMobileRoom() {
         const previousClient = clientRef.current!;
         const previousUrl = currentUrl.current;
         unsubscribe.current();
+        setState(nextClient.getState());
+        try {
+          await queueSave({
+            baseUrl: url,
+            session: null,
+            roomId: null,
+            inviteCode: null,
+          });
+        } catch {
+          attach(previousClient, previousUrl);
+          return false;
+        }
         previousClient.signOut();
         clearSavedRoom();
-        setState(previousClient.getState());
-        try {
-          await persist(nextClient.getState(), url);
-          attach(nextClient, url);
-        } catch (failure) {
-          attach(previousClient, previousUrl);
-          throw failure;
-        }
+        attach(nextClient, url);
         return true;
       })) === true,
   };

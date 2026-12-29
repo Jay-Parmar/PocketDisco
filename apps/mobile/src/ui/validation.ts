@@ -21,11 +21,20 @@ export function validateRoomName(value: string): string | undefined {
 }
 
 export function normalizeInviteCode(value: string): string {
-  return value.trim().toUpperCase();
+  const text = value.trim();
+  const invite =
+    /^Join (.{1,80}) on PocketDisco\. Room code: ([a-z0-9]{12})$/i.exec(text);
+  if (invite && (!invite[1]?.trim() || /room code:/i.test(invite[1]))) {
+    return '';
+  }
+  const code = invite?.[2] ?? text;
+  const grouped = /^[a-z0-9]{4}([ -])[a-z0-9]{4}\1[a-z0-9]{4}$/i;
+  const compact = grouped.test(code) ? code.replace(/[ -]/g, '') : code;
+  return /^[0-9A-HJKMNP-TV-Z]{12}$/i.test(compact) ? compact.toUpperCase() : '';
 }
 
 export function validateInviteCode(value: string): string | undefined {
-  if (!/^[0-9A-HJKMNP-TV-Z]{12}$/.test(normalizeInviteCode(value))) {
+  if (!normalizeInviteCode(value)) {
     return 'Enter the 12-character code from your invite.';
   }
   return undefined;
