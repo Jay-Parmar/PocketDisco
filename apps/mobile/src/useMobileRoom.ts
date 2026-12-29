@@ -332,6 +332,7 @@ export function useMobileRoom() {
 
   return {
     state,
+    audioClient: clientRef.current,
     baseUrl,
     booting,
     busy,

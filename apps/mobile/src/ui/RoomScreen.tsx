@@ -14,12 +14,15 @@ import { Brand, Button, ErrorBanner } from './components';
 import { DemoPlayer } from './DemoPlayer';
 import { MembersCard } from './MembersCard';
 import { NearbyAudioCard } from './NearbyAudioCard';
+import { RoomAudio } from './RoomAudio';
 import { ChatComposer, MessageThread } from './RoomChat';
 import { colors } from './theme';
+import type { AudioClient } from '../useRoomPlayback';
 import type { ConnectionStatus, RoomDetails } from './types';
 
 export type RoomScreenProps = {
   room: RoomDetails;
+  audioClient?: AudioClient;
   currentUserId: string;
   inviteCode?: string;
   connectionStatus: ConnectionStatus;
@@ -51,6 +54,7 @@ export function RoomScreen(props: RoomScreenProps) {
 
 function RoomContent({
   room,
+  audioClient,
   currentUserId,
   inviteCode,
   connectionStatus,
@@ -385,16 +389,22 @@ function RoomContent({
             }}
           >
             <View style={styles.sectionHeading}>
-              <Text style={styles.eyebrow}>A LITTLE SOUND CHECK</Text>
               <Text accessibilityRole="header" style={styles.sectionTitle}>
                 Audio corner
               </Text>
-              <Text style={styles.body}>
-                Try the local demo. Shared room playback is still in
-                development.
-              </Text>
             </View>
-            <DemoPlayer enabled={!busy && !!you} />
+            {audioClient && room.playback ? (
+              <RoomAudio
+                client={audioClient}
+                track={room.playback}
+                members={room.members}
+                host={room.host_id === currentUserId}
+                connected={connected}
+                enabled={!busy && !!you}
+              />
+            ) : (
+              <DemoPlayer enabled={!busy && !!you} />
+            )}
             <NearbyAudioCard
               roomId={room.room_id}
               canOpen={!controlsDisabled}
