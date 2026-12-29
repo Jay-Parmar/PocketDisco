@@ -7,7 +7,8 @@ from .auth import Identity, now_ms, token_hash
 from .config import Settings
 from .database import Database
 from .errors import ApiError
-from .models import Invite, Member, Message, Room, User
+from .models import Invite, Member, Message, PlaybackCommit, Room, User
+from .playback import Playback, PlaybackCommand
 from .schemas import MemberView, MessageView, Snapshot
 
 
@@ -39,6 +40,15 @@ class Rooms:
         if member is None:
             raise ApiError(403, "not_a_member", "Join the room before using it.")
         return member
+
+    async def _playback(self, db, room_id):
+        latest = await db.scalar(
+            select(PlaybackCommit)
+            .where(PlaybackCommit.room_id == room_id)
+            .order_by(PlaybackCommit.revision.desc())
+            .limit(1)
+        )
+        return Playback.model_validate(latest, from_attributes=True) if latest else Playback()
 
     async def _snapshot(self, db, room: Room):
         await db.flush()
@@ -75,6 +85,7 @@ class Rooms:
             name=room.name,
             revision=room.revision,
             host_id=room.host_id,
+            playback=await self._playback(db, room.id),
             members=[
                 MemberView(
                     user_id=user.id,
@@ -214,6 +225,44 @@ class Rooms:
             if not await self.live.touch(room_id, identity.user_id, connection_id):
                 raise ApiError(409, "not_connected", "Reconnect before preparing playback.")
             await self.live.set_playback_ready(room_id, identity.user_id, connection_id, ready)
+            snapshot = await self._snapshot(db, room)
+        await self.publish(snapshot)
+        return snapshot
+
+    async def control(
+        self, identity: Identity, room_id, connection_id, command_id, command: PlaybackCommand
+    ):
+        async with self.database.transaction() as db:
+            room = await self._room(db, room_id)
+            await self._member(db, room_id, identity.user_id)
+            if room.host_id != identity.user_id:
+                raise ApiError(403, "host_only", "Only the host can control room playback.")
+            existing = await db.scalar(
+                select(PlaybackCommit).where(
+                    PlaybackCommit.room_id == room_id,
+                    PlaybackCommit.command_id == command_id,
+                )
+            )
+            if existing is not None:
+                if existing.user_id != identity.user_id:
+                    raise ApiError(409, "conflict", "Use a new playback command ID.")
+            else:
+                current = await self._playback(db, room_id)
+                timeline = current.apply(command, now_ms())
+                if timeline.status == "playing":
+                    _, _, prepared = await self.live.presence(room_id)
+                    if (identity.user_id, connection_id) not in prepared:
+                        raise ApiError(409, "playback_not_ready", "Prepare audio before playing.")
+                await self.live.rate_limit(f"playback:{room_id}:{identity.user_id}", 20, 10)
+                db.add(
+                    PlaybackCommit(
+                        room_id=room_id,
+                        user_id=identity.user_id,
+                        command_id=command_id,
+                        **timeline.model_dump(),
+                    )
+                )
+                room.revision += 1
             snapshot = await self._snapshot(db, room)
         await self.publish(snapshot)
         return snapshot

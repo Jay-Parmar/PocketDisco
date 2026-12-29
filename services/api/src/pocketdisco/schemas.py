@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from .playback import Playback
+
 DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 RoomName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Token = Annotated[str, StringConstraints(min_length=32, max_length=128)]
@@ -74,6 +76,7 @@ class Snapshot(BaseModel):
     revision: int
     provider: Literal["generated_demo"] = "generated_demo"
     host_id: str
+    playback: Playback
     members: list[MemberView]
     messages: list[MessageView]
 
