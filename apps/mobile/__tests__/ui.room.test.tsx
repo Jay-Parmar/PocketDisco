@@ -96,8 +96,9 @@ test('shows live members, roles, and their actual ready states', async () => {
     screen.root.findByProps({ testID: 'member-rae' }).props.accessibilityLabel,
   ).toBe('Rae, listener, Away');
   expect(JSON.stringify(screen.toJSON())).toContain(
-    'Room playback is not connected yet.',
+    'Only this phone will play.',
   );
+  expect(button('room-sync-toggle')).toBeUndefined();
 });
 
 test('keeps connection, room shortcuts and leaving outside the scrolled content', async () => {
