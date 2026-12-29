@@ -4,11 +4,12 @@ import type { RoomClient } from '../../../packages/domain/src/client';
 import type {
   ConnectionState,
   RoomPlayback,
+  RoomTrackId,
 } from '../../../packages/domain/src/types';
 import {
   estimateClock,
   playbackPosition,
-  PULSE_DURATION_MS,
+  roomTracks,
   type ClockSample,
 } from '../../../packages/domain/src/timeline';
 import AudioPlayback from './native/NativeAudioPlayback';
@@ -40,7 +41,8 @@ export function useRoomPlayback(
   connected: boolean,
 ) {
   const [active, setActive] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [preparedId, setPreparedId] = useState<RoomTrackId | null>(null);
+  const ready = preparedId === track.item_id;
   const [state, setState] = useState(emptyPlayback);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +65,7 @@ export function useRoomPlayback(
   }, [active, stop]);
 
   useEffect(() => {
-    setReady(false);
+    setPreparedId(null);
     setBusy(false);
     setState(emptyPlayback);
     setUncertainty(null);
@@ -90,9 +92,13 @@ export function useRoomPlayback(
         setUncertainty(Math.ceil(clock.uncertaintyMs));
         if (!announced) {
           announced = true;
-          await client.setPlaybackReady(true);
+          if (track.item_id === 'generated-pulse') {
+            await client.setPlaybackReady(true);
+          } else {
+            await client.setPlaybackReady(true, track.item_id);
+          }
           if (!alive) return;
-          setReady(true);
+          setPreparedId(track.item_id);
         }
         refresh = setTimeout(() => calibrate(1), 10000);
       } catch {
@@ -104,6 +110,10 @@ export function useRoomPlayback(
       .prepare(track.item_id, 0)
       .then(next => {
         if (!alive) return;
+        if (next.itemId !== track.item_id || next.status !== 'ready') {
+          stop('Could not prepare this track. Join audio again.');
+          return;
+        }
         setState(next);
         calibrate(7);
       })
@@ -151,7 +161,9 @@ export function useRoomPlayback(
         if (next.errorCode)
           return stop(playbackMessage({ code: next.errorCode }));
         if (apply && status === 'paused') {
-          next = await player.seek(anchor_position_ms);
+          next = await player.seek(
+            Math.min(anchor_position_ms, next.durationMs || roomTracks[item_id].durationMs),
+          );
         } else if (status === 'playing') {
           if (!apply && next.status === 'paused') {
             return stop('Audio was interrupted. Join audio again when ready.');
@@ -179,7 +191,7 @@ export function useRoomPlayback(
             );
             if (!plan) {
               const end = await player.seek(
-                Math.min(next.durationMs, PULSE_DURATION_MS),
+                Math.min(next.durationMs, roomTracks[item_id].durationMs),
               );
               if (alive) setState({ ...end, status: 'ended' });
               return;
@@ -236,7 +248,7 @@ export function useRoomPlayback(
           sampledAtMonotonicMs + offset.current,
         );
         position = Math.min(
-          PULSE_DURATION_MS,
+          roomTracks[track.item_id].durationMs,
           Math.max(0, Math.round(current + deltaMs)),
         );
       }
