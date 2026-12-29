@@ -236,6 +236,100 @@ function viewportLayout(height: number) {
   return { nativeEvent: { layout: { width: 360, height, x: 0, y: 0 } } };
 }
 
+function message(id: string, userId = 'lee') {
+  return {
+    id,
+    user_id: userId,
+    display_name: userId === 'lee' ? 'Lee' : 'Sam',
+    body: id,
+    created_at_ms: 1791374400000,
+  };
+}
+
+async function updateMessages(
+  props: RoomScreenProps,
+  messages: RoomDetails['messages'],
+  roomId = room.room_id,
+) {
+  await act(async () => {
+    screen.update(
+      <RoomScreen {...props} room={{ ...room, room_id: roomId, messages }} />,
+    );
+  });
+}
+
+test('Chat counts new messages from others once across repeated snapshots', async () => {
+  const history = [message('first'), message('second')];
+  const props = await render({ room: { ...room, messages: history } });
+  const chat = () => button('room-nav-chat').props;
+  expect(chat().accessibilityLabel).toBe('Chat');
+  await press('room-nav-audio');
+  const incoming = [...history, message('mine', 'sam'), message('third')];
+  await updateMessages(props, incoming);
+  expect(chat().accessibilityLabel).toBe('Chat, 1 new message');
+  expect(chat().accessibilityLiveRegion).toBe('polite');
+  await updateMessages(
+    props,
+    incoming.map(item => ({ ...item })),
+  );
+  expect(chat().accessibilityLabel).toBe('Chat, 1 new message');
+  await updateMessages(props, [...incoming.slice(2), message('fourth')]);
+  expect(chat().accessibilityLabel).toBe('Chat, 2 new messages');
+  expect(
+    screen.root.findByProps({ testID: 'chat-unread-count' }).props.children,
+  ).toBe('2');
+  expect(button('room-nav-audio').props.accessibilityState.selected).toBe(true);
+  await press('room-nav-chat');
+  expect(chat().accessibilityLabel).toBe('Chat');
+  await updateMessages(props, [message('fifth')]);
+  expect(
+    screen.root.findAllByProps({ testID: 'chat-unread-count' }),
+  ).toHaveLength(0);
+});
+
+test('reading history keeps the draft and scroll position until reaching the latest chat', async () => {
+  const props = await render();
+  const scrolling = screen.root.findByType(ScrollView);
+  const composer = screen.root.findByType(TextInput);
+  await press('room-nav-chat');
+  await act(async () => {
+    composer.props.onChangeText('Keep this draft');
+    screen.root.findByProps({ testID: 'room-section-chat' }).props.onLayout({
+      nativeEvent: { layout: { y: 1600 } },
+    });
+    scrolling.props.onScrollBeginDrag();
+    scrolling.props.onScroll(scrollEvent(1700));
+  });
+  const scrollToEnd = jest.spyOn(scrolling.instance, 'scrollToEnd').mockClear();
+  await updateMessages(props, [message('new')]);
+  await act(async () => scrolling.props.onContentSizeChange());
+  expect(scrollToEnd).not.toHaveBeenCalled();
+  expect(composer.props.value).toBe('Keep this draft');
+  expect(button('room-nav-chat').props.accessibilityState.selected).toBe(true);
+  expect(button('room-nav-chat').props.accessibilityLabel).toBe(
+    'Chat, 1 new message',
+  );
+  await act(async () => scrolling.props.onScroll(scrollEvent(2400)));
+  expect(button('room-nav-chat').props.accessibilityLabel).toBe('Chat');
+  await press('room-nav-room');
+  await updateMessages(props, [message('new'), message('later')]);
+  expect(button('room-nav-chat').props.accessibilityLabel).toBe(
+    'Chat, 1 new message',
+  );
+  await act(async () => composer.props.onFocus());
+  expect(button('room-nav-chat').props.accessibilityLabel).toBe('Chat');
+});
+
+test('Chat starts fresh in another room even when its history is populated', async () => {
+  const props = await render();
+  await updateMessages(props, [message('new')]);
+  expect(button('room-nav-chat').props.accessibilityLabel).toBe(
+    'Chat, 1 new message',
+  );
+  await updateMessages(props, [message('old')], 'room-2');
+  expect(button('room-nav-chat').props.accessibilityLabel).toBe('Chat');
+});
+
 test.each([0, 2])(
   'gives a short chat with %i messages its own viewport',
   async count => {

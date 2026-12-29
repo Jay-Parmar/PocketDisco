@@ -45,7 +45,11 @@ type RoomSection = 'room' | 'audio' | 'chat';
 const sections: readonly RoomSection[] = ['room', 'audio', 'chat'];
 const scrollPadding = 20;
 
-export function RoomScreen({
+export function RoomScreen(props: RoomScreenProps) {
+  return <RoomContent key={props.room.room_id} {...props} />;
+}
+
+function RoomContent({
   room,
   currentUserId,
   inviteCode,
@@ -65,11 +69,31 @@ export function RoomScreen({
   const controlsDisabled = busy || !connected || !you;
   const scroll = useRef<React.ElementRef<typeof ScrollView>>(null);
   const followMessages = useRef(false);
+  const latestId = room.messages[room.messages.length - 1]?.id;
+  const [bookmark, setBookmark] = useState<{ id?: string } | null>({
+    id: latestId,
+  });
+  const unread = bookmark
+    ? room.messages
+        .slice(
+          room.messages.findIndex(message => message.id === bookmark.id) + 1,
+        )
+        .filter(message => message.user_id !== currentUserId).length
+    : 0;
+  const chatLabel = unread
+    ? `Chat, ${unread} new ${unread === 1 ? 'message' : 'messages'}`
+    : 'Chat';
   const [section, setSection] = useState<RoomSection>('room');
   const [viewportHeight, setViewportHeight] = useState(0);
   const sectionOffsets = useRef({ room: 0, audio: Infinity, chat: Infinity });
   const errorOffset = useRef(0);
   const pendingJump = useRef<{ y: number; expiresAt: number } | null>(null);
+
+  function followChat(follow: boolean) {
+    if (follow === followMessages.current) return;
+    followMessages.current = follow;
+    setBookmark(follow ? null : { id: latestId });
+  }
 
   function activeJump() {
     if (pendingJump.current && pendingJump.current.expiresAt <= Date.now()) {
@@ -88,7 +112,7 @@ export function RoomScreen({
   }
 
   function goToSection(next: RoomSection) {
-    followMessages.current = next === 'chat';
+    followChat(next === 'chat');
     setSection(next);
     if (next === 'chat') {
       pendingJump.current = null;
@@ -108,7 +132,7 @@ export function RoomScreen({
 
   function showLatestMessages() {
     pendingJump.current = null;
-    followMessages.current = true;
+    followChat(true);
     setSection('chat');
     scroll.current?.scrollToEnd({ animated: true });
   }
@@ -158,7 +182,7 @@ export function RoomScreen({
                     ? 'Room'
                     : item === 'audio'
                     ? 'Audio'
-                    : 'Chat'
+                    : chatLabel
                 }
                 accessibilityHint={`Scroll to ${
                   item === 'room' && error
@@ -167,11 +191,14 @@ export function RoomScreen({
                     ? 'the latest messages'
                     : `the ${item} section`
                 }`}
-                accessibilityLiveRegion={item === 'room' ? 'polite' : undefined}
+                accessibilityLiveRegion={
+                  item === 'audio' ? undefined : 'polite'
+                }
                 accessibilityState={{ selected: section === item }}
                 onPress={() => goToSection(item)}
                 style={({ pressed }) => [
                   styles.navButton,
+                  item === 'chat' && styles.chatButton,
                   section === item && styles.navSelected,
                   pressed && styles.navPressed,
                 ]}
@@ -188,6 +215,11 @@ export function RoomScreen({
                     ? 'Audio'
                     : 'Chat'}
                 </Text>
+                {item === 'chat' && unread > 0 && (
+                  <Text testID="chat-unread-count" style={styles.unreadCount}>
+                    {String(unread)}
+                  </Text>
+                )}
                 {item === 'room' && error && (
                   <Text
                     testID="room-error-shortcut"
@@ -213,7 +245,7 @@ export function RoomScreen({
         scrollEventThrottle={80}
         onScrollBeginDrag={() => {
           pendingJump.current = null;
-          followMessages.current = false;
+          followChat(false);
         }}
         onScroll={({ nativeEvent }) => {
           const { contentOffset, layoutMeasurement, contentSize } = nativeEvent;
@@ -228,9 +260,10 @@ export function RoomScreen({
             }
             return;
           }
-          followMessages.current =
+          followChat(
             contentOffset.y + layoutMeasurement.height >=
-            contentSize.height - 80;
+              contentSize.height - 80,
+          );
           setSection(
             (followMessages.current && contentOffset.y > 0) ||
               contentOffset.y + 24 >= sectionOffsets.current.chat
@@ -361,9 +394,8 @@ export function RoomScreen({
                 development.
               </Text>
             </View>
-            <DemoPlayer key={room.room_id} enabled={!busy && !!you} />
+            <DemoPlayer enabled={!busy && !!you} />
             <NearbyAudioCard
-              key={`nearby-${room.room_id}`}
               roomId={room.room_id}
               canOpen={!controlsDisabled}
             />
@@ -438,6 +470,23 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   navSelected: { backgroundColor: colors.ink },
+  chatButton: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignContent: 'center',
+    gap: 5,
+  },
+  unreadCount: {
+    minWidth: 21,
+    paddingHorizontal: 5,
+    borderRadius: 12,
+    backgroundColor: colors.coral,
+    color: colors.ink,
+    fontSize: 12,
+    lineHeight: 21,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
   navLabel: {
     color: colors.muted,
     fontSize: 14,
