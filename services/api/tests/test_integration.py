@@ -98,6 +98,32 @@ async def test_real_presence_expiry_clears_ready(real_stores):
     assert await live.presence("room") == (set(), set(), set())
 
 
+async def test_real_selection_racing_old_preparation_leaves_no_stale_readiness(
+    real_stores, integration_settings
+):
+    database, live = real_stores
+    integration_settings.test_catalog = True
+    auth = Auth(database, integration_settings)
+    guest = await auth.guest("Mira")
+    host = await auth.authenticate(guest.access_token)
+    rooms = Rooms(database, live, integration_settings)
+    room, _ = await rooms.create(host, "Playback")
+    room_id = room.room_id
+    await rooms.connect(host, room_id, "one")
+    await rooms.set_ready(host, room_id, True)
+    await rooms.set_playback_ready(host, room_id, "one", True)
+    select = PlaybackCommand(action="select", expected_revision=0, item_id="cc0-electric-v1")
+    selected, old_ready = await asyncio.gather(
+        rooms.control(host, room_id, "one", str(uuid4()), select),
+        rooms.set_playback_ready(host, room_id, "one", True),
+        return_exceptions=True,
+    )
+    assert selected.playback.item_id == select.item_id
+    if isinstance(old_ready, Exception):
+        assert isinstance(old_ready, ApiError) and old_ready.code == "conflict"
+    assert await live.presence(room_id) == ({host.user_id}, {host.user_id}, set())
+
+
 async def test_real_rate_limit_is_atomic(real_stores):
     database, live = real_stores
     results = await asyncio.gather(
