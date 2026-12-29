@@ -1,4 +1,5 @@
 .local-tools/
+/.agent-handoff/
 node_modules/
 .gradle/
 **/build/
