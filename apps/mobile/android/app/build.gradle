@@ -1,6 +1,27 @@
 apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
+apply from: "release-origin.gradle"
+
+def configuredApiUrl = providers.gradleProperty("POCKETDISCO_API_URL")
+    .orElse(providers.environmentVariable("POCKETDISCO_API_URL")).orNull
+def releaseOrigin = project.ext.releaseApiOrigin.call(configuredApiUrl)
+
+def checkReleaseOrigin = tasks.register("verifyReleaseApiOrigin") {
+    doLast {
+        if (!releaseOrigin) {
+            throw new GradleException("Set POCKETDISCO_API_URL to a public HTTPS origin without credentials, path, query or fragment.")
+        }
+    }
+}
+
+tasks.configureEach {
+    // Check before packaging, not after the bundle has been written.
+    if (name in ["packageReleaseBundle", "signReleaseBundle", "bundleRelease"] ||
+        (name == "preReleaseBuild" && configuredApiUrl != null)) {
+        dependsOn checkReleaseOrigin
+    }
+}
 
 react {
     autolinkLibrariesWithApp()
@@ -25,7 +46,6 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "0.1.0"
-        buildConfigField "String", "API_URL", '"https://api.invalid"'
         buildConfigField "boolean", "ALLOW_LOCAL_SERVER", "false"
         buildConfigField "boolean", "NEARBY_AUDIO_ENABLED", "false"
     }
@@ -46,6 +66,8 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
+            // Unsigned APK and lint checks can run before a server is provisioned.
+            buildConfigField "String", "API_URL", '"' + (releaseOrigin ?: 'https://api.invalid') + '"'
             minifyEnabled true
             shrinkResources true
             manifestPlaceholders = [usesCleartextTraffic: "false"]

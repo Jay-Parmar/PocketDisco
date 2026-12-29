@@ -1,0 +1,29 @@
+gradle.projectsEvaluated {
+    def app = rootProject.findProject(":app")
+    if (app == null) return
+    def packaging = app.tasks.named("packageReleaseBundle").get()
+    assert packaging.dependsOn.any { it instanceof TaskProvider && it.name == "verifyReleaseApiOrigin" }
+
+    def parse = app.ext.releaseApiOrigin
+    def origin = "https://api.pocketdisco.app"
+    assert parse(origin) == origin
+    assert parse("HTTPS://API.PocketDisco.app:443/") == origin
+    assert parse("${origin}:50443/") == "${origin}:50443"
+    assert parse("https://eu-2.rooms.app:65535") == "https://eu-2.rooms.app:65535"
+
+    [
+        null, "", " ", "http://api.pocketdisco.app", "https://satark",
+        "https://localhost", "https://api.localhost", "https://satark.local",
+        "https://api.lan", "https://api.internal", "https://api.invalid",
+        "https://api.test", "https://api.example", "https://api.example.com",
+        "https://127.0.0.1", "https://[::1]", "https://192.168.1.2:50443",
+        "https://1.1.1.1", "https://127.1", "https://127.0x01",
+        "https://user:pass@api.pocketdisco.app", "https://@api.pocketdisco.app",
+        "https://a..app", "https://-a.app", "https://${'a' * 64}.app",
+        "${origin}:", "${origin}:0", "${origin}:65536", "${origin}:abc",
+        "${origin}/v1", "${origin}//", "${origin}/?", "${origin}?key=value",
+        "${origin}#", "${origin}\n", "${origin}\""
+    ].each { value ->
+        assert parse(value) == null
+    }
+}

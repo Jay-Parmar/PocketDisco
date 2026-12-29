@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,8 +10,10 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Brand, Button, ErrorBanner, Field, RoomArtwork } from './components';
+import { DemoPlayer } from './DemoPlayer';
 import { colors } from './theme';
 import {
   normalizeInviteCode,
@@ -49,6 +53,7 @@ export function WelcomeScreen({
   const [roomName, setRoomName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [soundCheckOpen, setSoundCheckOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [serverDraft, setServerDraft] = useState(serverUrl);
   const [serverError, setServerError] = useState<string>();
@@ -59,6 +64,10 @@ export function WelcomeScreen({
   useEffect(() => {
     setServerDraft(serverUrl);
   }, [serverUrl]);
+
+  useEffect(() => {
+    if (busy) setSoundCheckOpen(false);
+  }, [busy]);
 
   const nameError = submitted ? validateDisplayName(displayName) : undefined;
   const roomError = submitted ? validateRoomName(roomName) : undefined;
@@ -231,6 +240,18 @@ export function WelcomeScreen({
               Invite-only. Up to 25 people. Chat together, try audio locally.
             </Text>
           </View>
+          <Button
+            label="Try an offline sound check"
+            hint="Preview a 24-second clip on this phone without joining a room"
+            tone="quiet"
+            style={styles.soundCheckButton}
+            disabled={!!busy || serverSaving}
+            onPress={() => {
+              Keyboard.dismiss();
+              setSoundCheckOpen(true);
+            }}
+            testID="sound-check-button"
+          />
           {showServerSettings && (
             <View style={styles.serverSection}>
               <Pressable
@@ -302,7 +323,36 @@ export function WelcomeScreen({
           </Text>
         </View>
       </ScrollView>
+      {soundCheckOpen && !busy && (
+        <SoundCheck onClose={() => setSoundCheckOpen(false)} />
+      )}
     </KeyboardAvoidingView>
+  );
+}
+
+function SoundCheck({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal animationType="slide" onRequestClose={onClose}>
+      <SafeAreaView style={styles.screen}>
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <View style={styles.content}>
+            <View style={styles.soundCheckHeader}>
+              <Text accessibilityRole="header" style={styles.soundCheckTitle}>
+                Sound check
+              </Text>
+              <Button
+                label="Done"
+                hint="Stop the demo and return to rooms"
+                tone="outline"
+                onPress={onClose}
+                testID="close-sound-check-button"
+              />
+            </View>
+            <DemoPlayer enabled />
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -311,6 +361,20 @@ const styles = StyleSheet.create({
   scrollContent: { flexGrow: 1, paddingHorizontal: 20, paddingVertical: 20 },
   content: { width: '100%', maxWidth: 560, alignSelf: 'center', gap: 20 },
   form: { gap: 16 },
+  soundCheckButton: { backgroundColor: colors.greenWash },
+  soundCheckHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  soundCheckTitle: {
+    color: colors.ink,
+    fontWeight: '800',
+    fontSize: 24,
+    letterSpacing: -0.6,
+  },
   resumeCard: {
     gap: 12,
     padding: 16,

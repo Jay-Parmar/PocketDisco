@@ -1,12 +1,15 @@
 import React from 'react';
 import {
+  AppState,
   DeviceEventEmitter,
+  Modal,
   Platform,
   StyleSheet,
   TextInput,
 } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 
+import AudioPlayback from '../src/native/NativeAudioPlayback';
 import { WelcomeScreen } from '../src/ui/WelcomeScreen';
 import type { WelcomeScreenProps } from '../src/ui/WelcomeScreen';
 
@@ -59,6 +62,78 @@ test('shows the alpha boundary and hides development settings in release', async
   expect(tree).toContain('Chat together, try audio locally.');
   expect(tree).not.toContain('server-settings-toggle');
   expect(tree).not.toContain('server-connection-help');
+});
+
+describe('offline sound check', () => {
+  const previousState = AppState.currentState;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    AppState.currentState = 'active';
+  });
+
+  afterEach(() => {
+    AppState.currentState = previousState;
+  });
+
+  test('waits for Play and never needs a room or server', async () => {
+    const props = await render({
+      showServerSettings: false,
+      error: 'Could not reach PocketDisco.',
+      canResume: true,
+      onResume: jest.fn(),
+    });
+    expect(AudioPlayback.getTimedState).not.toHaveBeenCalled();
+    await press('sound-check-button');
+    expect(button('demo-play-pause').props.accessibilityLabel).toBe(
+      'Play demo',
+    );
+    expect(AudioPlayback.prepare).not.toHaveBeenCalled();
+    expect(AudioPlayback.playAt).not.toHaveBeenCalled();
+    await press('demo-play-pause');
+    expect(AudioPlayback.prepare).toHaveBeenCalledWith('generated-pulse', 0);
+    expect(AudioPlayback.playAt).toHaveBeenCalledTimes(1);
+    await press('close-sound-check-button');
+    expect(AudioPlayback.disconnect).toHaveBeenCalledTimes(1);
+    expect(props.onCreate).not.toHaveBeenCalled();
+    expect(props.onJoin).not.toHaveBeenCalled();
+    expect(props.onResume).not.toHaveBeenCalled();
+    expect(props.onSaveServerUrl).not.toHaveBeenCalled();
+    expect(JSON.stringify(screen.toJSON())).toContain(
+      'Could not reach PocketDisco.',
+    );
+  });
+
+  test('Android Back releases the player and keeps the invite draft', async () => {
+    await render();
+    await press('join-tab');
+    await fill('display-name-input', 'Sam');
+    await fill('invite-code-input', 'ABCD');
+    await press('sound-check-button');
+    await act(async () => screen.root.findByType(Modal).props.onRequestClose());
+    expect(AudioPlayback.disconnect).toHaveBeenCalledTimes(1);
+    expect(input('display-name-input').props.value).toBe('Sam');
+    expect(input('invite-code-input').props.value).toBe('ABCD');
+  });
+
+  test.each(['working', 'creating', 'joining'] as const)(
+    'closes and stays closed when the room becomes busy: %s',
+    async busy => {
+      const props = await render();
+      await press('sound-check-button');
+      await act(async () => {
+        screen.update(<WelcomeScreen {...props} busy={busy} />);
+      });
+      expect(button('sound-check-button').props.disabled).toBe(true);
+      expect(AudioPlayback.disconnect).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        screen.update(<WelcomeScreen {...props} />);
+      });
+      expect(
+        screen.root.findAllByProps({ testID: 'demo-player' }),
+      ).toHaveLength(0);
+    },
+  );
 });
 
 test('explains the private USB route without claiming the server is reachable', async () => {
