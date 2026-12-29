@@ -434,6 +434,28 @@ class DeviceSafetyTest(unittest.TestCase):
         self.assertTrue(predicate(nodes))
         self.assertFalse(predicate(nodes[:2]))
 
+    def test_unread_check_waits_for_the_exact_chat_shortcut_label(self):
+        def shortcut(label, identity="room-nav-chat"):
+            return Element("node", **{"resource-id": identity, "content-desc": label})
+
+        label = "Chat, 1 new message"
+        with (
+            patch.object(
+                self.device,
+                "nodes",
+                side_effect=[
+                    [shortcut(label, "message-1"), shortcut("Chat")],
+                    [shortcut("Chat, 2 new messages")],
+                    [shortcut(label)],
+                    [shortcut("Chat")],
+                ],
+            ) as snapshots,
+            patch("rooms.time.sleep"),
+        ):
+            self.device.unread(1)
+            self.device.unread(0)
+        self.assertEqual(snapshots.call_count, 4)
+
     def test_chat_requires_a_message_node_not_a_draft(self):
         message = Element(
             "node",
@@ -809,6 +831,8 @@ class ScenarioTest(unittest.TestCase):
                     )
                 exercise(devices, mappings, passed)
                 self.assertEqual(order, list(reversed(range(count))))
+                devices[1].tap_id.assert_any_call("room-nav-audio")
+                self.assertEqual(devices[1].unread.call_args_list, [call(1), call(0)])
                 self.assertEqual(passed.call_count, 8)
                 count_label = "two" if count == 2 else "three"
                 passed.assert_any_call(

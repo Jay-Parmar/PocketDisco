@@ -42,7 +42,9 @@ STAGES = {
     "joined_members",
     "set_ready",
     "ready_members",
+    "open_audio",
     "send_chat",
+    "unread_chat",
     "receive_chat",
     "background_friend",
     "friend_away",
@@ -347,6 +349,18 @@ class RoomDevice(ProductDevice):
             small_scroll=True,
         )
 
+    def unread(self, count):
+        label = "Chat"
+        if count:
+            label += f", {count} new message{'s' if count != 1 else ''}"
+        self.wait_ui(
+            lambda nodes: any(
+                node.get("resource-id") == "room-nav-chat"
+                and node.get("content-desc") == label
+                for node in nodes
+            )
+        )
+
     def message(self, body):
         self.tap_id("room-nav-chat")
         self.wait_ui(
@@ -467,11 +481,18 @@ def exercise(devices, mappings, passed, progress=None):
     messages = ("Hello from the host", "Hello from friend A", "Hello from friend B")[
         : len(devices)
     ]
+    progress("open_audio", 2)
+    friend.tap_id("room-nav-audio")
     for index, (device, message) in enumerate(
         zip(devices, messages, strict=True), start=1
     ):
         progress("send_chat", index)
         device.send(message)
+        if device is host:
+            progress("unread_chat", 2)
+            friend.unread(1)
+            friend.message(message)
+            friend.unread(0)
     for index, device in enumerate(devices, start=1):
         progress("receive_chat", index)
         for message in messages:
