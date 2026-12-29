@@ -57,6 +57,15 @@ host, tap **Play for everyone**. Check pause, seek and replay. Stop listening
 on one device, then rejoin mid-track to check catch-up. Keep both foregrounded.
 The offline Welcome sound check and local preview play on one device only.
 
+### Music in a test room
+
+Start the test API with `POCKETDISCO_TEST_CATALOG=true` and use matching
+internal builds. In **Audio**, the host can **Choose track**. Try a song
+from the [bundled catalog](../../assets/test-audio/README.md), wait for
+both phones to prepare, then play. Change tracks during playback and check
+that both pause at zero before the next host start. Tap the credit to open
+the creator's source page. See [the contract](../../docs/08-mobile-alpha.md#internal-music-test).
+
 ## Nearby audio test
 
 Debug and internal builds show a `Nearby audio (test)` card inside a connected
@@ -81,7 +90,8 @@ on this phone only. Joining or becoming ready never starts audio. Play, pause,
 five-second seeks and replay use the Kotlin Media3 adapter. Seeking pauses;
 resuming always needs another tap. Leaving the room releases the player.
 
-The adapter accepts only that bundled item, not arbitrary URLs or files.
+The sound check accepts only the demo. The room player also accepts the
+internal test catalog on supported builds. Neither accepts arbitrary URLs or files.
 It waits for decoder readiness, schedules against Android's monotonic clock,
 and cancels pending starts on pause, seek, backgrounding, interruption or
 disconnect. Preparation times out after ten seconds. A callback more than
@@ -90,8 +100,8 @@ limits, not a measured output-latency or synchronization guarantee.
 
 The [portable contract](../../packages/domain/src/playback.ts) reports native
 playhead observations and capabilities. JavaScript polls observations for the
-UI; it does not run the start timer. Mapping the server timeline to the native
-clock, room prepare/commit and acoustic verification remain next steps.
+UI; it does not run the start timer. Room playback maps server anchors to
+the native clock. Acoustic verification remains a separate test.
 
 [Audio provenance and generation checks](../../tools/demo_audio/README.md)
 are separate from the reviewed CC0 catalog. Media3 is pinned to

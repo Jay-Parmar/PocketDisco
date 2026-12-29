@@ -1,14 +1,16 @@
 package com.pocketdisco.playback
 
+import com.pocketdisco.BuildConfig
 import kotlin.math.ceil
 
 class PlaybackController(
     private val clock: PlaybackClock,
+    private val testCatalogEnabled: Boolean = BuildConfig.TEST_CATALOG_ENABLED,
     private val createEngine: () -> PlaybackEngine,
 ) {
     private var engine: PlaybackEngine? = null
     private var foreground = false
-    private var itemId: String? = null
+    private var track: BundledTrack? = null
     private var stoppedStatus = "idle"
     private var errorCode: String? = null
     private var lastPositionMs = 0L
@@ -20,11 +22,13 @@ class PlaybackController(
 
     fun prepare(item: String, positionMs: Double, completion: (Result<PlaybackSnapshot>) -> Unit) {
         requireForeground()
-        if (item != ITEM_ID) throw failure("unsupported_item")
-        val position = validatePosition(positionMs, DURATION_MS)
+        val selected = BundledTrack.entries.find {
+            it.id == item && (it == BundledTrack.PULSE || testCatalogEnabled)
+        } ?: throw failure("unsupported_item")
+        val position = validatePosition(positionMs, selected.durationMs)
         cancelPending()
         releaseEngine()
-        itemId = item
+        track = selected
         lastPositionMs = position
         errorCode = null
         stoppedStatus = "ready"
@@ -49,7 +53,7 @@ class PlaybackController(
             prepareTimeout = clock.schedule(PREPARE_TIMEOUT_MS) {
                 if (request == generation && preparation != null) fail("prepare_timeout")
             }
-            next.prepare(position)
+            next.prepare(selected, position)
             if (engine === next && next.state == EngineState.READY) completePreparation()
         } catch (_: Exception) {
             fail("playback_failed")
@@ -98,7 +102,7 @@ class PlaybackController(
 
     fun pause(): PlaybackSnapshot {
         cancelPending()
-        stoppedStatus = if (itemId == null) "idle" else "paused"
+        stoppedStatus = if (track == null) "idle" else "paused"
         useEngine { engine?.pause() }
         return snapshot()
     }
@@ -123,7 +127,7 @@ class PlaybackController(
         lastPositionMs = (active?.positionMs ?: lastPositionMs).coerceIn(0, duration)
         val status = when {
             errorCode != null -> "error"
-            itemId == null -> "idle"
+            track == null -> "idle"
             preparation != null -> "preparing"
             scheduledAt != null -> "scheduled"
             active?.state == EngineState.ENDED -> "ended"
@@ -133,7 +137,7 @@ class PlaybackController(
             else -> stoppedStatus
         }
         return PlaybackSnapshot(
-            itemId, status, lastPositionMs, duration, clock.nowMs, scheduledAt, errorCode,
+            track?.id, status, lastPositionMs, duration, clock.nowMs, scheduledAt, errorCode,
         )
     }
 
@@ -145,7 +149,7 @@ class PlaybackController(
     fun disconnect() {
         cancelPending()
         releaseEngine()
-        itemId = null
+        track = null
         lastPositionMs = 0
         stoppedStatus = "idle"
         errorCode = null
@@ -153,7 +157,7 @@ class PlaybackController(
 
     private fun interrupt() {
         cancelPending()
-        stoppedStatus = if (itemId == null) "idle" else "paused"
+        stoppedStatus = if (track == null) "idle" else "paused"
         try {
             engine?.pause()
         } catch (_: Exception) {
@@ -217,12 +221,15 @@ class PlaybackController(
     }
 
     private fun requireEngine(): PlaybackEngine {
-        if (errorCode != null || itemId == null) throw failure("not_ready")
+        if (errorCode != null || track == null) throw failure("not_ready")
         return engine ?: throw failure("not_ready")
     }
 
-    private fun duration() = if (itemId == null) 0L else
-        engine?.durationMs?.takeIf { it > 0 } ?: DURATION_MS
+    private fun duration(): Long {
+        val selected = track ?: return 0L
+        if (selected != BundledTrack.PULSE) return selected.durationMs
+        return engine?.durationMs?.takeIf { it > 0 } ?: selected.durationMs
+    }
 
     private fun validatePosition(position: Double, duration: Long): Long {
         if (!position.isFinite() || position < 0 || position > duration) {
@@ -232,8 +239,6 @@ class PlaybackController(
     }
 
     companion object {
-        const val ITEM_ID = "generated-pulse"
-        const val DURATION_MS = 24_000L
         private const val PREPARE_TIMEOUT_MS = 10_000L
         private const val MAX_LEAD_MS = 10_000L
         private const val MAX_LATENESS_MS = 250L

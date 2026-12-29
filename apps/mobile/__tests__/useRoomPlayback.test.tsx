@@ -14,6 +14,7 @@ const client = {
   sampleClock: jest.fn(async () => 100000),
   setPlaybackReady: jest.fn(async (_ready: boolean) => 'ack'),
   controlPlayback: jest.fn(async () => 'ack'),
+  selectTrack: jest.fn(async () => 'ack'),
 };
 const playing: RoomPlayback = {
   item_id: 'generated-pulse',
@@ -81,7 +82,7 @@ test('opts in before preparing and never schedules twice for chat changes', asyn
   expect(client.sampleClock).not.toHaveBeenCalled();
   await toggle();
   expect(client.sampleClock).toHaveBeenCalledTimes(7);
-  expect(client.setPlaybackReady).toHaveBeenCalledWith(true);
+  expect(client.setPlaybackReady).toHaveBeenCalledWith(true, playing.item_id);
   expect(native.playAt).toHaveBeenCalledWith(7500, 0);
   await update({ ...playing });
   expect(native.playAt).toHaveBeenCalledTimes(1);
@@ -124,6 +125,60 @@ test('foreground socket recovery resamples before catching up', async () => {
   await update({ ...playing, anchor_server_time_ms: 96000 });
   expect(client.sampleClock).toHaveBeenCalledTimes(14);
   expect(native.playAt).toHaveBeenLastCalledWith(5500, 4500);
+});
+
+test('a new song waits for its own preparation and clock before following', async () => {
+  await toggle();
+  const song = {
+    ...playing,
+    item_id: 'cc0-electric-v1' as const,
+    revision: 2,
+    anchor_position_ms: 65000,
+  };
+  const loaded = { ...prepared, itemId: song.item_id, durationMs: 201273 };
+  let finish!: () => void;
+  native.prepare.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = () => resolve(loaded);
+      }),
+  );
+  await update(song);
+  expect(controls.ready).toBe(false);
+  expect(native.playAt).toHaveBeenCalledTimes(1);
+  expect(native.prepare).toHaveBeenCalledTimes(2);
+  expect(client.setPlaybackReady).toHaveBeenLastCalledWith(false);
+  native.getTimedState.mockResolvedValue(loaded);
+  await act(async () => finish());
+  expect(client.setPlaybackReady).toHaveBeenLastCalledWith(true, song.item_id);
+  expect(native.playAt).toHaveBeenLastCalledWith(7500, 65000);
+  await act(async () => controls.control('seek', 5000));
+  expect(client.controlPlayback).toHaveBeenCalledWith('seek', 2, 70000);
+});
+
+test('a mismatched player never advertises readiness for a song', async () => {
+  await update({ ...playing, item_id: 'cc0-electric-v1' });
+  await toggle();
+  expect(client.setPlaybackReady).not.toHaveBeenCalled();
+  expect(controls.active).toBe(false);
+  expect(native.playAt).not.toHaveBeenCalled();
+});
+
+test('a stale readiness response leaves the listener opted in for the next song', async () => {
+  client.setPlaybackReady.mockRejectedValueOnce({ code: 'conflict' });
+  await toggle();
+  expect(controls.active).toBe(true);
+  expect(controls.ready).toBe(false);
+  expect(native.playAt).not.toHaveBeenCalled();
+  const itemId = 'cc0-electric-v1';
+  const loaded = { ...prepared, itemId, durationMs: 201273 };
+  native.prepare.mockResolvedValueOnce(loaded);
+  native.getTimedState.mockResolvedValue(loaded);
+  await update({ ...playing, item_id: itemId, status: 'paused', revision: 2 });
+  expect(client.setPlaybackReady).toHaveBeenLastCalledWith(true, itemId);
+  expect(controls.ready).toBe(true);
+  expect(controls.error).toBeNull();
+  expect(native.playAt).not.toHaveBeenCalled();
 });
 
 test('a listener arriving after the end waits for the next host start', async () => {

@@ -2,7 +2,7 @@ import type { TimedPlaybackState } from '../../../packages/domain/src/playback';
 import type { RoomPlayback } from '../../../packages/domain/src/types';
 import {
   playbackPosition,
-  PULSE_DURATION_MS,
+  roomTracks,
 } from '../../../packages/domain/src/timeline';
 
 export function startPlan(
@@ -13,7 +13,7 @@ export function startPlan(
   const anchor = track.anchor_server_time_ms - offsetMs;
   const at = Math.ceil(Math.max(anchor, nowMs + 500));
   const position = Math.round(playbackPosition(track, at + offsetMs));
-  if (position >= PULSE_DURATION_MS) return null;
+  if (position >= roomTracks[track.item_id].durationMs) return null;
   return { at, position };
 }
 

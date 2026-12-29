@@ -194,6 +194,94 @@ test('playback controls use the playback revision and wait for an authoritative 
   assert.deepEqual(client.getState().snapshot?.playback, playback);
 });
 
+function musicEvent(revision: number, item_id: string) {
+  const event = snapshotEvent(revision);
+  const playback = {
+    item_id, status: 'paused', revision: revision - 2,
+    anchor_position_ms: 0, anchor_server_time_ms: 500,
+  };
+  return {
+    ...event,
+    payload: {...event.payload, test_catalog: 'pocketdisco-cc0-test-v1', playback},
+  };
+}
+
+test('selecting a song waits for the room snapshot before changing the track or seek bounds', async t => {
+  const {client, connect} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  socket.receive(musicEvent(3, 'generated-pulse'));
+  const item = 'cc0-electric-v1';
+  await confirm(socket, client.selectTrack(item, 1));
+  assert.equal(socket.sent.at(-1).type, 'playback.command');
+  assert.deepEqual(socket.sent.at(-1).payload, {action: 'select', item_id: item, expected_revision: 1});
+  assert.equal(client.getState().snapshot?.playback?.item_id, 'generated-pulse');
+  await assert.rejects(client.controlPlayback('seek', 1, 25_000), {code: 'invalid_input'});
+  socket.receive(musicEvent(4, item));
+  await confirm(socket, client.controlPlayback('seek', 2, 201_273));
+  assert.deepEqual(socket.sent.at(-1).payload, {action: 'seek', expected_revision: 2, position_ms: 201_273});
+  await assert.rejects(client.controlPlayback('seek', 2, 201_274), {code: 'invalid_input'});
+  await confirm(socket, client.selectTrack('generated-pulse', 2));
+  assert.equal(socket.sent.at(-1).payload.item_id, 'generated-pulse');
+});
+
+test('music preparation names the current song and opt-out always clears readiness', {timeout: 2000}, async t => {
+  const {client, connect} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  const item = 'cc0-technomania101-v1';
+  socket.receive(musicEvent(2, item));
+  const count = socket.sent.length;
+  await assert.rejects(client.setPlaybackReady(true), {code: 'conflict'});
+  await assert.rejects(client.setPlaybackReady(true, 'cc0-electric-v1'), {code: 'conflict'});
+  assert.equal(socket.sent.length, count);
+  await confirm(socket, client.setPlaybackReady(true, item));
+  assert.equal(socket.sent.at(-1).type, 'playback.ready');
+  assert.deepEqual(socket.sent.at(-1).payload, {ready: true, item_id: item});
+  socket.receive(musicEvent(3, 'generated-pulse'));
+  await confirm(socket, client.setPlaybackReady(false, item));
+  assert.deepEqual(socket.sent.at(-1).payload, {ready: false});
+  await confirm(socket, client.setPlaybackReady(true, 'generated-pulse'));
+  assert.deepEqual(socket.sent.at(-1).payload, {ready: true});
+});
+
+test('a previous selection cannot enable music on a server with the catalog disabled', {timeout: 2000}, async t => {
+  const {client, connect} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  const event = musicEvent(3, 'cc0-electric-v1');
+  socket.receive({...event, payload: {...event.payload, test_catalog: null}});
+  assert.equal(client.getState().connection, 'connected');
+  await assert.rejects(client.setPlaybackReady(true, 'cc0-electric-v1'), {code: 'catalog_unavailable'});
+  await assert.rejects(client.controlPlayback('play', 1), {code: 'catalog_unavailable'});
+  await confirm(socket, client.setPlaybackReady(false));
+});
+
+test('track selection requires an enabled catalog, known ID, valid revision and host role', {timeout: 2000}, async t => {
+  const {client, connect} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  const count = socket.sent.length;
+  const item = 'cc0-electric-v1';
+  await assert.rejects(client.selectTrack(item, 0), {code: 'catalog_unavailable'});
+  socket.receive(musicEvent(2, 'generated-pulse'));
+  for (const id of ['constructor', 'unknown', 'https://example.test/song']) {
+    await assert.rejects(client.selectTrack(id, 0), {code: 'invalid_input'});
+  }
+  for (const revision of [-1, 0.1, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(client.selectTrack(item, revision), {code: 'invalid_input'});
+  }
+  const event = musicEvent(3, 'generated-pulse');
+  const member = event.payload.members[0];
+  socket.receive({...event, payload: {
+    ...event.payload, host_id: messageId,
+    members: [{...member, user_id: messageId}, {...member, role: 'listener'}],
+  }});
+  await assert.rejects(client.selectTrack(item, 1), {code: 'host_only'});
+  await assert.rejects(client.controlPlayback('play', 1), {code: 'host_only'});
+  assert.equal(socket.sent.length, count);
+});
+
 test('invalid playback positions and revisions never reach the socket', async t => {
   const {client, connect} = setup(t);
   await client.createRoom('Evening room');

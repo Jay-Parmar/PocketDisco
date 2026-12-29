@@ -21,7 +21,7 @@ Spotify integration, public rooms, uploads, or desktop features are included.
 
 ## Shared playback increment
 
-The Audio corner offers a foreground-only group test with the bundled
+The Audio corner defaults to a foreground-only group test with the bundled
 24-second Pocket pulse clip. Joining a room and social readiness never
 start audio. Each device explicitly joins audio, prepares locally, measures
 seven WebSocket round trips using the native monotonic clock, then announces
@@ -40,6 +40,24 @@ Backgrounding or leaving ends local participation. A new process never
 inherits permission to play. Stop listening affects this device only;
 the host's Pause affects everyone. Older servers without a timeline still
 offer a local preview. No audio travels through the control API.
+
+### Internal music test
+
+Set `POCKETDISCO_TEST_CATALOG=true` on every worker of a dedicated test
+server. Use matching internal builds on all phones. Older apps only know
+Pocket pulse and cannot parse a room playing a catalog track. Leave this
+flag off for public deployments.
+
+In **Audio**, the host can **Choose track** before or after joining audio.
+Each device has its own copy of the [three test tracks](../assets/test-audio/README.md).
+Selection pauses the room at zero. A change clears playback readiness,
+not social readiness. Opted-in devices prepare the new track and resample
+the clock. Others stay silent. Wait for the count before tapping **Play
+for everyone**. There is no queue or automatic advance.
+
+Only debug and internal APKs include the music. Release keeps the local
+sound check and the default room clip. A client without the selected
+track cannot opt into it. The server sends only IDs and timing data.
 
 ## Local playback increment: 2026-10-08
 
@@ -82,7 +100,9 @@ type RoomSnapshot = {
   revision: number;
   provider: 'generated_demo';
   host_id: string;
-  playback?: {item_id: 'generated-pulse'; revision: number;
+  test_catalog?: 'pocketdisco-cc0-test-v1' | null;
+  playback?: {item_id: 'generated-pulse' | 'cc0-electric-v1'
+    | 'cc0-technological-messup-v1' | 'cc0-technomania101-v1'; revision: number;
     status: 'paused' | 'playing'; anchor_position_ms: number;
     anchor_server_time_ms: number};
   members: {user_id: string; display_name: string; role: 'host' | 'listener';
@@ -101,13 +121,16 @@ Messages in a snapshot are bounded to the latest 50. Room capacity is 25.
 Client socket messages are `{v: 1, type, command_id, payload}`:
 
 - `member.ready`: `{ready: boolean}`.
-- `playback.ready`: `{ready: boolean}` for this socket. A member is prepared
+- `playback.ready`: `{ready: boolean, item_id?: string}` for this socket.
+  A true value must match the current item. Omission means Pocket pulse.
+  A member is prepared
   when at least one of their connected sockets is prepared.
-- `playback.command`: host only, `{action, expected_revision, position_ms?}`.
+- `playback.command`: host only, `{action, expected_revision, position_ms?, item_id?}`.
   Use the playback revision, not the room revision. Actions: `play`,
-  `pause`, `seek`. Only seek takes a position (integer 0 through 24000).
+  `pause`, `seek`, `select`. Only select takes an item ID and requires the test
+  catalog. Only seek takes a position (integer 0 through the track duration).
   Pausing freezes the canonical position immediately. A seek during play
-  schedules a fresh start. The end is derived at 24000 ms. A stale revision
+  schedules a fresh start. The end is derived from the duration. A stale revision
   returns `conflict` and a snapshot. Wait for the snapshot before playing.
 - `chat.send`: `{body: string}`, 1 to 1000 characters after trimming.
 - `sync.request`: `{}`.

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
-from .playback import Playback
+from .playback import PULSE_ID, Playback
 
 DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 RoomName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
@@ -75,6 +75,7 @@ class Snapshot(BaseModel):
     name: str
     revision: int
     provider: Literal["generated_demo"] = "generated_demo"
+    test_catalog: str | None = Field(default=None, exclude_if=lambda value: value is None)
     host_id: str
     playback: Playback
     members: list[MemberView]
@@ -99,6 +100,10 @@ class Command(BaseModel):
 
 class ReadyPayload(BaseModel):
     ready: bool = Field(strict=True)
+
+
+class PlaybackReadyPayload(ReadyPayload):
+    item_id: str = PULSE_ID
 
 
 class ChatPayload(BaseModel):

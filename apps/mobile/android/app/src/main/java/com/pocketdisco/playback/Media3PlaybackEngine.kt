@@ -82,9 +82,9 @@ class Media3PlaybackEngine(private val context: Context) : PlaybackEngine {
     override val positionMs get() = player.currentPosition.coerceAtLeast(0)
     override val durationMs get() = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
 
-    override fun prepare(positionMs: Long) {
+    override fun prepare(track: BundledTrack, positionMs: Long) {
         player.playWhenReady = false
-        player.setMediaItem(MediaItem.fromUri("asset:///demo_pulse.m4a"), positionMs)
+        player.setMediaItem(MediaItem.fromUri(track.assetUri), positionMs)
         player.prepare()
     }
 

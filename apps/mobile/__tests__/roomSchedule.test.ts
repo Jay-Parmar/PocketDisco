@@ -20,6 +20,12 @@ test('late listeners catch up at the scheduled instant, not at receipt', () => {
   expect(startPlan(track, 28300, 95000)).toBeNull();
 });
 
+test('late arrivals use the selected song duration past the pulse ending', () => {
+  const song = { ...track, item_id: 'cc0-electric-v1' as const };
+  expect(startPlan(song, 65000, 95000)).toEqual({ at: 65500, position: 61000 });
+  expect(startPlan(song, 206000, 95000)).toBeNull();
+});
+
 test('small playhead differences and focus interruptions do not trigger a seek', () => {
   const actual = {
     ...emptyPlayback,

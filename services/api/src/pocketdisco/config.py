@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     )
 
     mode: Literal["production", "local_test"] = "production"
+    test_catalog: bool = False
     database_url: str = ""
     redis_url: str = ""
     redis_prefix: str = "pocketdisco:v1"

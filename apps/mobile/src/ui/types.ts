@@ -1,4 +1,7 @@
-import type { RoomPlayback } from '../../../../packages/domain/src/types';
+import type {
+  RoomPlayback,
+  RoomSnapshot,
+} from '../../../../packages/domain/src/types';
 
 export type ConnectionStatus =
   | 'connecting'
@@ -28,6 +31,7 @@ export type RoomDetails = {
   name: string;
   host_id: string;
   playback?: RoomPlayback;
+  test_catalog?: RoomSnapshot['test_catalog'];
   members: readonly RoomMember[];
   messages: readonly RoomMessage[];
 };

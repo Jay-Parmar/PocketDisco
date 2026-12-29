@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'apps/mobile/**'
+      - 'assets/test-audio/**'
       - 'packages/domain/**'
       - 'experiments/android-capture-relay/**'
       - 'tools/mobile_e2e/**'
@@ -109,6 +110,10 @@ jobs:
         run: |
           apkanalyzer manifest print apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk |
             python3 tools/android_release/check_manifest.py
+      - name: Verify demo and isolate test music
+        run: |
+          python3 tools/android_release/check_audio.py internal apps/mobile/android/app/build/outputs/apk/internal/app-internal.apk
+          python3 tools/android_release/check_audio.py release apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pocketdisco-internal-apk

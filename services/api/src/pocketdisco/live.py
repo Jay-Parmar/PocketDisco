@@ -117,6 +117,9 @@ class MemoryLive:
         else:
             self.prepared[room_id].discard(key)
 
+    async def clear_playback_ready(self, room_id):
+        self.prepared[room_id].clear()
+
     async def set_ready(self, room_id, user_id, ready):
         if ready:
             self.ready[room_id].add(user_id)
@@ -257,6 +260,9 @@ class RedisLive:
     async def set_playback_ready(self, room_id, user_id, connection_id, ready):
         key = self.key(f"room:{room_id}:prepared")
         await self._toggle(key, f"{user_id}:{connection_id}", ready)
+
+    async def clear_playback_ready(self, room_id):
+        await self.redis.expire(self.key(f"room:{room_id}:prepared"), 0)
 
     async def _toggle(self, key, member, ready):
         if ready:

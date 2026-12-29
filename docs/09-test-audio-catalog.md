@@ -15,10 +15,10 @@ extent of the rights waived by the creator. It is not a warranty of ownership
 or clearance of unrelated rights. Retain creator credits and source links in
 the app, do not imply endorsement, and review provenance again before release.
 
-Originals are downloaded under `.local-tools/music-sources/`. They are not yet
-included in a build or served by the control API. The playback increment will
-record normalized MP4/AAC hashes and durations before using them as one shared
-catalog. Every phone will read its own copy; no phone rebroadcasts media.
+Originals remain under `.local-tools/music-sources/`. The [catalog](../assets/test-audio/catalog.json)
+records MP4/AAC hashes and durations. Only internal and debug builds package
+these copies for the [room test](08-mobile-alpha.md#internal-music-test).
+No phone rebroadcasts media. The control API never serves audio.
 
 ## Free To Use review
 

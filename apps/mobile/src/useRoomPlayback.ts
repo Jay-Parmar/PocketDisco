@@ -4,11 +4,12 @@ import type { RoomClient } from '../../../packages/domain/src/client';
 import type {
   ConnectionState,
   RoomPlayback,
+  RoomTrackId,
 } from '../../../packages/domain/src/types';
 import {
   estimateClock,
   playbackPosition,
-  PULSE_DURATION_MS,
+  roomTracks,
   type ClockSample,
 } from '../../../packages/domain/src/timeline';
 import AudioPlayback from './native/NativeAudioPlayback';
@@ -21,7 +22,7 @@ import { needsCorrection, startPlan } from './roomSchedule';
 
 export type AudioClient = Pick<
   RoomClient,
-  'sampleClock' | 'setPlaybackReady' | 'controlPlayback'
+  'sampleClock' | 'setPlaybackReady' | 'controlPlayback' | 'selectTrack'
 > & { getState(): { connection: ConnectionState } };
 const player = createPlaybackProvider(AudioPlayback);
 const poorTiming =
@@ -40,7 +41,8 @@ export function useRoomPlayback(
   connected: boolean,
 ) {
   const [active, setActive] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [preparedId, setPreparedId] = useState<RoomTrackId | null>(null);
+  const ready = preparedId === track.item_id;
   const [state, setState] = useState(emptyPlayback);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +65,7 @@ export function useRoomPlayback(
   }, [active, stop]);
 
   useEffect(() => {
-    setReady(false);
+    setPreparedId(null);
     setBusy(false);
     setState(emptyPlayback);
     setUncertainty(null);
@@ -90,9 +92,27 @@ export function useRoomPlayback(
         setUncertainty(Math.ceil(clock.uncertaintyMs));
         if (!announced) {
           announced = true;
-          await client.setPlaybackReady(true);
+          try {
+            await client.setPlaybackReady(true, track.item_id);
+          } catch (failure) {
+            if (!alive) return;
+            if (
+              typeof failure !== 'object' ||
+              failure === null ||
+              !('code' in failure) ||
+              failure.code !== 'conflict'
+            )
+              throw failure;
+            // The replacement snapshot restarts preparation for the new track.
+            announced = false;
+            refresh = setTimeout(
+              () => stop('Track changed. Join audio again.'),
+              5000,
+            );
+            return;
+          }
           if (!alive) return;
-          setReady(true);
+          setPreparedId(track.item_id);
         }
         refresh = setTimeout(() => calibrate(1), 10000);
       } catch {
@@ -104,6 +124,10 @@ export function useRoomPlayback(
       .prepare(track.item_id, 0)
       .then(next => {
         if (!alive) return;
+        if (next.itemId !== track.item_id || next.status !== 'ready') {
+          stop('Could not prepare this track. Join audio again.');
+          return;
+        }
         setState(next);
         calibrate(7);
       })
@@ -151,7 +175,12 @@ export function useRoomPlayback(
         if (next.errorCode)
           return stop(playbackMessage({ code: next.errorCode }));
         if (apply && status === 'paused') {
-          next = await player.seek(anchor_position_ms);
+          next = await player.seek(
+            Math.min(
+              anchor_position_ms,
+              next.durationMs || roomTracks[item_id].durationMs,
+            ),
+          );
         } else if (status === 'playing') {
           if (!apply && next.status === 'paused') {
             return stop('Audio was interrupted. Join audio again when ready.');
@@ -179,7 +208,7 @@ export function useRoomPlayback(
             );
             if (!plan) {
               const end = await player.seek(
-                Math.min(next.durationMs, PULSE_DURATION_MS),
+                Math.min(next.durationMs, roomTracks[item_id].durationMs),
               );
               if (alive) setState({ ...end, status: 'ended' });
               return;
@@ -220,27 +249,14 @@ export function useRoomPlayback(
     }
   }
 
-  async function control(action: 'play' | 'pause' | 'seek', deltaMs = 0) {
-    if (!active || !ready || !connected || sending.current) return;
+  async function send(command: (version: number) => Promise<void>) {
+    if (!connected || sending.current) return;
     const version = session.current;
     sending.current = true;
     setBusy(true);
     setError(null);
     try {
-      let position: number | undefined;
-      if (action === 'seek') {
-        const { sampledAtMonotonicMs } = await player.getTimedState();
-        if (version !== session.current) return;
-        const current = playbackPosition(
-          track,
-          sampledAtMonotonicMs + offset.current,
-        );
-        position = Math.min(
-          PULSE_DURATION_MS,
-          Math.max(0, Math.round(current + deltaMs)),
-        );
-      }
-      await client.controlPlayback(action, revision, position);
+      await command(version);
     } catch {
       if (version === session.current)
         setError('Room control failed. Check the room and try again.');
@@ -252,5 +268,42 @@ export function useRoomPlayback(
     }
   }
 
-  return { active, ready, busy, state, uncertaintyMs, error, toggle, control };
+  async function select(id: RoomTrackId) {
+    if (id === item_id) return;
+    await send(async () => {
+      await client.selectTrack(id, revision);
+    });
+  }
+
+  async function control(action: 'play' | 'pause' | 'seek', deltaMs = 0) {
+    if (!active || !ready) return;
+    await send(async version => {
+      let position: number | undefined;
+      if (action === 'seek') {
+        const { sampledAtMonotonicMs } = await player.getTimedState();
+        if (version !== session.current) return;
+        const current = playbackPosition(
+          track,
+          sampledAtMonotonicMs + offset.current,
+        );
+        position = Math.min(
+          roomTracks[track.item_id].durationMs,
+          Math.max(0, Math.round(current + deltaMs)),
+        );
+      }
+      await client.controlPlayback(action, revision, position);
+    });
+  }
+
+  return {
+    active,
+    ready,
+    busy,
+    state,
+    uncertaintyMs,
+    error,
+    toggle,
+    control,
+    select,
+  };
 }

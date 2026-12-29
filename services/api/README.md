@@ -60,8 +60,8 @@ Clients must not replay chat automatically after an uncertain disconnect.
 
 ## Room playback
 
-`playback.ready` applies to one socket after its device prepares the bundled
-24-second clip. A member's `playback_ready` flag indicates at least one
+`playback.ready` applies to one socket after its device prepares the current
+track. A member's `playback_ready` flag indicates at least one
 prepared connection. Reconnecting requires fresh preparation. The social
 `member.ready` toggle never starts audio.
 
@@ -72,9 +72,15 @@ command ID. The host decides when to start, without waiting for every member.
 
 Play and active seeks require the controlling socket to be prepared. They
 start 2.5 seconds after the server computes the anchor. Pause freezes the
-server position immediately. The client derives the end at 24 seconds;
+server position immediately. The client derives the end from the item duration;
 there is no scheduled database write at the end. Playing again starts at
 zero. The next host inherits the timeline.
+
+The [internal music test](../../docs/08-mobile-alpha.md#internal-music-test)
+requires `POCKETDISCO_TEST_CATALOG=true` on all workers. Off by default.
+Selection uses the existing playback commits table. With the flag off,
+a stored music selection appears as paused Pocket pulse at the same
+revision. The service never reads or sends audio files.
 
 ## Tests
 
@@ -147,7 +153,7 @@ come from the real-service CI job.
 
 ## Not release-ready
 
-This slice has no playback, provider integration, deployed HTTPS endpoint,
+This slice has no commercial provider integration, deployed HTTPS endpoint,
 account deletion/export, retention worker, or moderation. Its private deployment
 has protected local credentials but no automated rotation or off-site backup.
 Those remain release gates. Guest sessions are installation-local;

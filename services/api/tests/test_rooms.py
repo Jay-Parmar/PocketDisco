@@ -35,6 +35,7 @@ async def test_create_private_room(room_setup):
     assert len(invite) == 12
     assert snapshot.members[0].role == "host"
     assert not snapshot.members[0].connected
+    assert "test_catalog" not in snapshot.model_dump()
 
 
 async def test_room_requires_membership(room_setup):
@@ -143,6 +144,81 @@ async def test_playback_host_must_prepare_the_controlling_connection(room_setup)
         await rooms.control(host, room_id, "one", str(uuid4()), play)
     assert error.value.code == "playback_not_ready"
     assert (await rooms.snapshot(host, room_id)).playback == Playback()
+
+
+async def test_select_clears_only_audio_readiness_once(room_setup, settings):
+    settings.test_catalog = True
+    rooms, live, host, friend, snapshot, invite = room_setup
+    room_id = snapshot.room_id
+    await rooms.join(friend, invite)
+    for user, connection in ((host, "one"), (host, "two"), (friend, "three")):
+        await rooms.connect(user, room_id, connection)
+        await rooms.set_ready(user, room_id, True)
+        await rooms.set_playback_ready(user, room_id, connection, True)
+    command_id = str(uuid4())
+    track = "cc0-technomania101-v1"
+    select_track = PlaybackCommand(action="select", expected_revision=0, item_id=track)
+    with pytest.raises(ApiError) as error:
+        await rooms.control(friend, room_id, "three", command_id, select_track)
+    assert error.value.code == "host_only"
+    selected = await rooms.control(host, room_id, "one", command_id, select_track)
+    assert selected.test_catalog == "pocketdisco-cc0-test-v1"
+    assert selected.playback.item_id == track
+    assert all(m.ready and not m.playback_ready for m in selected.members)
+    play = PlaybackCommand(action="play", expected_revision=1)
+    with pytest.raises(ApiError) as error:
+        await rooms.control(host, room_id, "one", str(uuid4()), play)
+    assert error.value.code == "playback_not_ready"
+    with pytest.raises(ApiError) as error:
+        await rooms.set_playback_ready(friend, room_id, "three", True)
+    assert error.value.code == "conflict"
+    armed = await rooms.set_playback_ready(host, room_id, "one", True, track)
+    assert await rooms.control(host, room_id, "one", command_id, select_track) == armed
+    started = await rooms.control(host, room_id, "one", str(uuid4()), play)
+    assert started.playback.status == "playing"
+    assert started.playback.item_id == track
+    stopped = await rooms.set_playback_ready(host, room_id, "one", False)
+    assert not any(m.playback_ready for m in stopped.members)
+    switched = await rooms.control(
+        host,
+        room_id,
+        "one",
+        str(uuid4()),
+        PlaybackCommand(action="select", expected_revision=2, item_id="generated-pulse"),
+    )
+    assert switched.playback.status == "paused"
+    assert switched.playback.item_id == "generated-pulse"
+
+
+async def test_disabling_catalog_reverts_existing_test_rooms_to_paused_pulse(room_setup, settings):
+    rooms, live, host, friend, snapshot, invite = room_setup
+    room_id = snapshot.room_id
+    await rooms.connect(host, room_id, "one")
+    select_track = PlaybackCommand(action="select", expected_revision=0, item_id="cc0-electric-v1")
+    with pytest.raises(ApiError) as error:
+        await rooms.control(host, room_id, "one", str(uuid4()), select_track)
+    assert error.value.code == "catalog_disabled"
+    settings.test_catalog = True
+    selection_id = str(uuid4())
+    await rooms.control(host, room_id, "one", selection_id, select_track)
+    await rooms.set_playback_ready(host, room_id, "one", True, select_track.item_id)
+    play = PlaybackCommand(action="play", expected_revision=1)
+    started = await rooms.control(host, room_id, "one", str(uuid4()), play)
+    settings.test_catalog = False
+    recovered = Rooms(rooms.database, MemoryLive(settings), settings)
+    fresh = await recovered.connect(host, room_id, "two")
+    assert fresh.playback == Playback(revision=started.playback.revision)
+    assert "test_catalog" not in fresh.model_dump()
+    assert await recovered.control(host, room_id, "two", selection_id, select_track) == fresh
+    with pytest.raises(ApiError) as error:
+        await recovered.set_playback_ready(host, room_id, "two", True, select_track.item_id)
+    assert error.value.code == "conflict"
+    await recovered.set_playback_ready(host, room_id, "two", True)
+    play = PlaybackCommand(action="play", expected_revision=fresh.playback.revision)
+    pulse = await recovered.control(host, room_id, "two", str(uuid4()), play)
+    assert pulse.playback.item_id == "generated-pulse"
+    assert pulse.playback.anchor_position_ms == 0
+    assert pulse.playback.status == "playing"
 
 
 async def test_playback_recovers_after_host_handoff(room_setup, database, settings):

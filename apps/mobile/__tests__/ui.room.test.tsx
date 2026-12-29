@@ -101,13 +101,17 @@ test('shows live members, roles, and their actual ready states', async () => {
   expect(button('room-sync-toggle')).toBeUndefined();
 });
 
-async function renderAudio(currentUserId: string) {
+async function renderAudio(
+  currentUserId: string,
+  options: Partial<RoomDetails> = {},
+) {
   AppState.currentState = 'active';
   const audioClient = {
     getState: jest.fn().mockReturnValue({ connection: 'connected' }),
     sampleClock: jest.fn().mockResolvedValue(100000),
     setPlaybackReady: jest.fn().mockResolvedValue('ack'),
     controlPlayback: jest.fn().mockResolvedValue('ack'),
+    selectTrack: jest.fn().mockResolvedValue('ack'),
   };
   await render({
     audioClient,
@@ -125,20 +129,101 @@ async function renderAudio(currentUserId: string) {
         anchor_position_ms: 3000,
         anchor_server_time_ms: 100000,
       },
+      ...options,
     },
   });
   await press('room-nav-audio');
   return audioClient;
 }
 
+const musicRoom: Partial<RoomDetails> = {
+  test_catalog: 'pocketdisco-cc0-test-v1',
+  playback: {
+    item_id: 'cc0-electric-v1',
+    status: 'paused',
+    revision: 7,
+    anchor_position_ms: 65000,
+    anchor_server_time_ms: 100000,
+  },
+};
+
+function enableMusic() {
+  jest.mocked(AudioPlayback).getCapabilities.mockResolvedValueOnce({
+    canSchedule: true,
+    canSeek: true,
+    canReportPosition: true,
+    canRateAdjust: false,
+    canBackground: false,
+    testCatalog: true,
+  });
+}
+
+test('the host chooses from bundled music without starting or updating early', async () => {
+  enableMusic();
+  const client = await renderAudio('sam', musicRoom);
+  expect(JSON.stringify(screen.toJSON())).toContain('Sudocolon');
+  await press('room-track-picker');
+  expect(button('room-track-cc0-electric-v1').props.disabled).toBe(true);
+  await press('room-track-cc0-technomania101-v1');
+  expect(client.selectTrack).toHaveBeenCalledWith('cc0-technomania101-v1', 7);
+  expect(client.controlPlayback).not.toHaveBeenCalled();
+  expect(
+    screen.root.findByProps({ testID: 'room-sync-title' }).props.children,
+  ).toBe('Electric');
+});
+
+test('a listener sees song credits and minute-based progress but no picker', async () => {
+  enableMusic();
+  const client = await renderAudio('lee', musicRoom);
+  expect(button('room-track-picker')).toBeUndefined();
+  const native = jest.mocked(AudioPlayback);
+  const loaded = {
+    ...(await native.getTimedState()),
+    itemId: 'cc0-electric-v1',
+    durationMs: 201273,
+    status: 'ready',
+  };
+  native.prepare.mockResolvedValueOnce(loaded);
+  native.seek.mockResolvedValueOnce({
+    ...loaded,
+    status: 'paused',
+    positionMs: 65000,
+  });
+  await press('room-sync-toggle');
+  expect(client.setPlaybackReady).toHaveBeenCalledWith(true, 'cc0-electric-v1');
+  expect(
+    screen.root.findByProps({ testID: 'room-sync-progress' }).props
+      .accessibilityValue.text,
+  ).toBe('1:05 of 3:21');
+});
+
+test('a host without test music can reset the room without starting audio', async () => {
+  const client = await renderAudio('sam', musicRoom);
+  expect(button('room-track-picker')).toBeUndefined();
+  expect(button('room-sync-toggle')).toBeUndefined();
+  await press('room-reset-pulse');
+  expect(client.selectTrack).toHaveBeenCalledWith('generated-pulse', 7);
+  expect(client.controlPlayback).not.toHaveBeenCalled();
+});
+
+test('listeners without test music cannot replace the room track', async () => {
+  await renderAudio('lee', musicRoom);
+  expect(button('room-reset-pulse')).toBeUndefined();
+  expect(button('room-sync-toggle')).toBeUndefined();
+  expect(JSON.stringify(screen.toJSON())).toContain(
+    'not included in this build',
+  );
+});
+
 test('only joined audio hosts can play and seek the room demo', async () => {
   const client = await renderAudio('sam');
+  expect(button('room-track-picker')).toBeUndefined();
   expect(client.sampleClock).not.toHaveBeenCalled();
   expect(button('demo-play-pause')).toBeDefined();
   expect(button('room-sync-play-pause')).toBeUndefined();
   expect(JSON.stringify(screen.toJSON())).toContain('1 of 2 ready');
   await press('room-sync-toggle');
-  expect(client.setPlaybackReady).toHaveBeenCalledWith(true);
+  expect(client.setPlaybackReady).toHaveBeenCalledWith(true, 'generated-pulse');
   expect(button('demo-play-pause')).toBeUndefined();
   expect(
     screen.root.findByProps({ testID: 'room-sync-status' }).props.children,

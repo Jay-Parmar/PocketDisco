@@ -8,6 +8,7 @@ import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.WritableMap
+import com.pocketdisco.BuildConfig
 import com.pocketdisco.spec.NativeAudioPlaybackSpec
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -32,6 +33,7 @@ class AudioPlaybackModule(context: ReactApplicationContext) :
             putBoolean("canReportPosition", true)
             putBoolean("canRateAdjust", false)
             putBoolean("canBackground", false)
+            putBoolean("testCatalog", BuildConfig.TEST_CATALOG_ENABLED)
         })
     }
 
