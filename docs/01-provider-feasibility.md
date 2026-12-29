@@ -81,6 +81,16 @@ audio PocketDisco is allowed to decode, but a preference is not proof of the
 actual route. The probe passes only when Android reports two distinct active
 destinations and an external recording measures their acoustic skew.
 
+Windows 11 Shared Audio is the preferred Windows route when compatible LE Audio
+hardware and accessories expose it through the system UI. PocketDisco renders
+once to that system route.
+
+When Shared Audio is unavailable, a controlled-audio proof may create one
+`MediaPlayer` per selected render endpoint and drive them from one
+`MediaTimelineController`. This is an experiment, not a synchronization
+guarantee. Separate endpoints have independent hardware and Bluetooth buffers,
+so final evidence requires acoustic onset and long-run drift measurement.
+
 YouTube and other provider-controlled players do not expose PCM to PocketDisco.
 Their sound may use a system-managed shared route, but PocketDisco must not
 capture, extract, or duplicate it into application-managed outputs.
