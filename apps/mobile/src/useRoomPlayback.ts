@@ -1,0 +1,245 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import type { RoomClient } from '../../../packages/domain/src/client';
+import type { RoomPlayback } from '../../../packages/domain/src/types';
+import {
+  estimateClock,
+  playbackPosition,
+  PULSE_DURATION_MS,
+  type ClockSample,
+} from '../../../packages/domain/src/timeline';
+import AudioPlayback from './native/NativeAudioPlayback';
+import {
+  createPlaybackProvider,
+  emptyPlayback,
+  playbackMessage,
+} from './playback';
+import { needsCorrection, startPlan } from './roomSchedule';
+
+type AudioClient = Pick<
+  RoomClient,
+  'sampleClock' | 'setPlaybackReady' | 'controlPlayback'
+>;
+const player = createPlaybackProvider(AudioPlayback);
+const poorTiming =
+  'Timing is unstable. Check your connection and join audio again.';
+
+async function sample(client: AudioClient): Promise<ClockSample> {
+  const sentMs = (await player.getTimedState()).sampledAtMonotonicMs;
+  const serverMs = await client.sampleClock();
+  const receivedMs = (await player.getTimedState()).sampledAtMonotonicMs;
+  return { sentMs, serverMs, receivedMs };
+}
+
+export function useRoomPlayback(
+  client: AudioClient,
+  track: RoomPlayback,
+  connected: boolean,
+) {
+  const [active, setActive] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [state, setState] = useState(emptyPlayback);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [uncertaintyMs, setUncertainty] = useState<number | null>(null);
+  const offset = useRef(0);
+  const session = useRef(0);
+  const sending = useRef(false);
+
+  const stop = useCallback((reason: string | null) => {
+    setActive(false);
+    setError(reason);
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const listener = AppState.addEventListener('change', status => {
+      if (status !== 'active') stop(null);
+    });
+    return () => listener.remove();
+  }, [active, stop]);
+
+  useEffect(() => {
+    setReady(false);
+    setBusy(false);
+    setState(emptyPlayback);
+    setUncertainty(null);
+    if (!active || !connected) return;
+    let alive = true;
+    let announced = false;
+    let refresh: ReturnType<typeof setTimeout>;
+    const samples: ClockSample[] = [];
+
+    async function calibrate(count: number) {
+      try {
+        for (let i = 0; i < count && alive; i++) {
+          samples.push(await sample(client));
+          if (samples.length > 7) samples.shift();
+        }
+        if (!alive) return;
+        const clock = estimateClock(samples);
+        if (!clock || clock.uncertaintyMs > 150) {
+          stop(poorTiming);
+          return;
+        }
+        offset.current = clock.offsetMs;
+        setUncertainty(Math.ceil(clock.uncertaintyMs));
+        if (!announced) {
+          announced = true;
+          await client.setPlaybackReady(true);
+          if (!alive) return;
+          setReady(true);
+        }
+        refresh = setTimeout(() => calibrate(1), 10000);
+      } catch {
+        if (alive) stop(poorTiming);
+      }
+    }
+
+    player
+      .prepare(track.item_id, 0)
+      .then(next => {
+        if (!alive) return;
+        setState(next);
+        calibrate(7);
+      })
+      .catch(failure => {
+        if (alive) stop(playbackMessage(failure));
+      });
+    return () => {
+      alive = false;
+      session.current++;
+      sending.current = false;
+      clearTimeout(refresh);
+      player.disconnect().catch(() => {});
+      if (announced) client.setPlaybackReady(false).catch(() => {});
+    };
+  }, [active, client, connected, stop, track.item_id]);
+
+  // Room chat and presence create fresh objects, not new audio commands.
+  const {
+    status,
+    revision,
+    item_id,
+    anchor_position_ms,
+    anchor_server_time_ms,
+  } = track;
+  useEffect(() => {
+    if (!active || !connected || !ready) return;
+    const timeline = {
+      status,
+      revision,
+      item_id,
+      anchor_position_ms,
+      anchor_server_time_ms,
+    };
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let checkedAt = 0;
+    let corrections = 0;
+
+    async function follow(apply: boolean) {
+      try {
+        let next = await player.getTimedState();
+        if (!alive) return;
+        if (next.errorCode)
+          return stop(playbackMessage({ code: next.errorCode }));
+        if (apply && status === 'paused') {
+          next = await player.seek(anchor_position_ms);
+        } else if (status === 'playing') {
+          if (!apply && next.status === 'paused') {
+            return stop('Audio was interrupted. Join audio again when ready.');
+          }
+          if (!apply && next.sampledAtMonotonicMs - checkedAt >= 2000) {
+            checkedAt = next.sampledAtMonotonicMs;
+            if (needsCorrection(timeline, next, offset.current)) {
+              if (++corrections >= 3) return stop(poorTiming);
+              apply = true;
+            }
+          }
+          if (apply) {
+            if (
+              next.status === 'ended' ||
+              next.status === 'preparing' ||
+              next.itemId !== item_id
+            ) {
+              next = await player.prepare(item_id, 0);
+              if (!alive) return;
+            }
+            const plan = startPlan(
+              timeline,
+              next.sampledAtMonotonicMs,
+              offset.current,
+            );
+            next = plan
+              ? await player.playAt(plan.at, plan.position)
+              : await player.seek(PULSE_DURATION_MS);
+          }
+        }
+        if (!alive) return;
+        setState(next);
+        timer = setTimeout(() => follow(false), 500);
+      } catch (failure) {
+        if (alive) stop(playbackMessage(failure));
+      }
+    }
+
+    follow(true);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [
+    active,
+    connected,
+    ready,
+    stop,
+    status,
+    revision,
+    item_id,
+    anchor_position_ms,
+    anchor_server_time_ms,
+  ]);
+
+  function toggle() {
+    if (active) stop(null);
+    else if (connected && AppState.currentState === 'active') {
+      setError(null);
+      setActive(true);
+    }
+  }
+
+  async function control(action: 'play' | 'pause' | 'seek', deltaMs = 0) {
+    if (!active || !ready || !connected || sending.current) return;
+    const version = session.current;
+    sending.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      let position: number | undefined;
+      if (action === 'seek') {
+        const { sampledAtMonotonicMs } = await player.getTimedState();
+        if (version !== session.current) return;
+        const current = playbackPosition(
+          track,
+          sampledAtMonotonicMs + offset.current,
+        );
+        position = Math.min(
+          PULSE_DURATION_MS,
+          Math.max(0, Math.round(current + deltaMs)),
+        );
+      }
+      await client.controlPlayback(action, revision, position);
+    } catch {
+      if (version === session.current)
+        setError('Room control failed. Check the room and try again.');
+    } finally {
+      if (version === session.current) {
+        sending.current = false;
+        setBusy(false);
+      }
+    }
+  }
+
+  return { active, ready, busy, state, uncertaintyMs, error, toggle, control };
+}
