@@ -1,7 +1,8 @@
 # Private-room API
 
-FastAPI control plane for the Android alpha. It carries room state and text,
-never music bytes. The wire contract is in `docs/08-mobile-alpha.md`.
+FastAPI control plane for the Android alpha. It carries room state, playback
+anchors and text, never music bytes. The wire contract is in
+[`docs/08-mobile-alpha.md`](../../docs/08-mobile-alpha.md).
 
 ## Local phone testing
 
@@ -53,9 +54,27 @@ and request/response bodies from logs.
 - Outbound queues hold eight snapshots, then disconnect slow consumers.
   Incoming HTTP and socket messages are capped at 8 KiB.
 
-The socket sends `command.ack` only after a chat/readiness mutation commits,
+The socket sends `command.ack` only after a chat, readiness or playback change commits,
 including idempotent repeats. Errors include the command ID when available.
 Clients must not replay chat automatically after an uncertain disconnect.
+
+## Room playback
+
+`playback.ready` applies to one socket after its device prepares the bundled
+24-second clip. A member's `playback_ready` flag indicates at least one
+prepared connection. Reconnecting requires fresh preparation. The social
+`member.ready` toggle never starts audio.
+
+Only the host can send `playback.command`. Use `snapshot.playback.revision`
+as `expected_revision`, not the room revision. A stale command returns
+`conflict` and a fresh snapshot. Playback commits deduplicate by room and
+command ID. The host decides when to start, without waiting for every member.
+
+Play and active seeks require the controlling socket to be prepared. They
+start 2.5 seconds after the server computes the anchor. Pause freezes the
+server position immediately. The client derives the end at 24 seconds;
+there is no scheduled database write at the end. Playing again starts at
+zero. The next host inherits the timeline.
 
 ## Tests
 
