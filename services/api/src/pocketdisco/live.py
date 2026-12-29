@@ -42,6 +42,7 @@ class MemoryLive:
         self.rates = {}
         self.connections = defaultdict(dict)
         self.ready = defaultdict(set)
+        self.prepared = defaultdict(set)
         self.subscribers = defaultdict(set)
 
     async def start(self):
@@ -78,7 +79,9 @@ class MemoryLive:
                 del records[key]
         connected = {key.split(":")[0] for key in records}
         self.ready[room_id].intersection_update(connected)
-        return connected, self.ready[room_id].copy()
+        self.prepared[room_id].intersection_update(records)
+        prepared = {tuple(key.split(":", 1)) for key in self.prepared[room_id]}
+        return connected, self.ready[room_id].copy(), prepared
 
     async def connect(self, room_id, user_id, connection_id):
         await self.presence(room_id)
@@ -104,7 +107,15 @@ class MemoryLive:
         for key in list(records):
             if key.startswith(user_id + ":"):
                 del records[key]
+                self.prepared[room_id].discard(key)
         self.ready[room_id].discard(user_id)
+
+    async def set_playback_ready(self, room_id, user_id, connection_id, ready):
+        key = f"{user_id}:{connection_id}"
+        if ready:
+            self.prepared[room_id].add(key)
+        else:
+            self.prepared[room_id].discard(key)
 
     async def set_ready(self, room_id, user_id, ready):
         if ready:
@@ -177,16 +188,22 @@ class RedisLive:
     async def presence(self, room_id):
         connections = self.key(f"room:{room_id}:connections")
         ready_key = self.key(f"room:{room_id}:ready")
+        prepared_key = self.key(f"room:{room_id}:prepared")
         async with self.redis.pipeline(transaction=True) as pipe:
             pipe.zremrangebyscore(connections, "-inf", time.time())
             pipe.zrange(connections, 0, -1)
             pipe.smembers(ready_key)
-            _, records, ready = await pipe.execute()
+            pipe.smembers(prepared_key)
+            _, records, ready, prepared = await pipe.execute()
         connected = {key.split(":")[0] for key in records}
         stale = ready - connected
         if stale:
             await self.redis.srem(ready_key, *stale)
-        return connected, ready & connected
+        stale_prepared = prepared.difference(records)
+        if stale_prepared:
+            await self.redis.srem(prepared_key, *stale_prepared)
+        active = {tuple(key.split(":", 1)) for key in prepared.intersection(records)}
+        return connected, ready & connected, active
 
     async def connect(self, room_id, user_id, connection_id):
         await self.presence(room_id)
@@ -208,16 +225,15 @@ class RedisLive:
             "local score = redis.call('ZSCORE', KEYS[1], ARGV[1]); "
             "if not score or tonumber(score) <= tonumber(ARGV[2]) then return 0 end; "
             "redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1]); "
-            "redis.call('EXPIRE', KEYS[1], ARGV[4]); return 1",
-            1,
+            "for _, key in ipairs(KEYS) do redis.call('EXPIRE', key, ARGV[4]) end; return 1",
+            3,
             key,
+            self.key(f"room:{room_id}:ready"),
+            self.key(f"room:{room_id}:prepared"),
             member,
             time.time(),
             time.time() + self.settings.presence_seconds,
             self.settings.presence_seconds * 2,
-        )
-        await self.redis.expire(
-            self.key(f"room:{room_id}:ready"), self.settings.presence_seconds * 2
         )
         return bool(result)
 
@@ -231,15 +247,25 @@ class RedisLive:
         removed = [record for record in records if record.startswith(user_id + ":")]
         if removed:
             await self.redis.zrem(key, *removed)
+            await self.redis.srem(self.key(f"room:{room_id}:prepared"), *removed)
         await self.redis.srem(self.key(f"room:{room_id}:ready"), user_id)
 
     async def set_ready(self, room_id, user_id, ready):
         key = self.key(f"room:{room_id}:ready")
+        await self._toggle(key, user_id, ready)
+
+    async def set_playback_ready(self, room_id, user_id, connection_id, ready):
+        key = self.key(f"room:{room_id}:prepared")
+        await self._toggle(key, f"{user_id}:{connection_id}", ready)
+
+    async def _toggle(self, key, member, ready):
         if ready:
-            await self.redis.sadd(key, user_id)
-            await self.redis.expire(key, self.settings.presence_seconds * 2)
+            async with self.redis.pipeline(transaction=True) as pipe:
+                pipe.sadd(key, member)
+                pipe.expire(key, self.settings.presence_seconds * 2)
+                await pipe.execute()
         else:
-            await self.redis.srem(key, user_id)
+            await self.redis.srem(key, member)
 
     async def publish(self, room_id, event):
         await self.redis.publish(self.key(f"room:{room_id}:events"), json.dumps(event))

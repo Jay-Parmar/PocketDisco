@@ -42,7 +42,7 @@ class Rooms:
 
     async def _snapshot(self, db, room: Room):
         await db.flush()
-        connected, ready = await self.live.presence(room.id)
+        connected, ready, prepared = await self.live.presence(room.id)
         members = (
             await db.execute(
                 select(Member, User)
@@ -54,7 +54,10 @@ class Rooms:
         member_ids = {user.id for member, user in members}
         connected &= member_ids
         ready &= member_ids
-        fingerprint = token_hash(",".join(sorted(connected)) + "/" + ",".join(sorted(ready)))
+        playback_ready = {user_id for user_id, _ in prepared} & member_ids
+        fingerprint = token_hash(
+            "/".join(",".join(sorted(group)) for group in (connected, ready, playback_ready))
+        )
         if room.presence_fingerprint and fingerprint != room.presence_fingerprint:
             room.revision += 1
         room.presence_fingerprint = fingerprint
@@ -78,6 +81,7 @@ class Rooms:
                     display_name=user.display_name,
                     role="host" if user.id == room.host_id else "listener",
                     ready=user.id in ready,
+                    playback_ready=user.id in playback_ready,
                     connected=user.id in connected,
                 )
                 for member, user in members
@@ -194,11 +198,22 @@ class Rooms:
         async with self.database.transaction() as db:
             room = await self._room(db, room_id)
             await self._member(db, room_id, identity.user_id)
-            connected, current = await self.live.presence(room_id)
+            connected, current, _ = await self.live.presence(room_id)
             if identity.user_id not in connected:
                 raise ApiError(409, "not_connected", "Reconnect before changing readiness.")
             if (identity.user_id in current) != ready:
                 await self.live.set_ready(room_id, identity.user_id, ready)
+            snapshot = await self._snapshot(db, room)
+        await self.publish(snapshot)
+        return snapshot
+
+    async def set_playback_ready(self, identity: Identity, room_id, connection_id, ready):
+        async with self.database.transaction() as db:
+            room = await self._room(db, room_id)
+            await self._member(db, room_id, identity.user_id)
+            if not await self.live.touch(room_id, identity.user_id, connection_id):
+                raise ApiError(409, "not_connected", "Reconnect before preparing playback.")
+            await self.live.set_playback_ready(room_id, identity.user_id, connection_id, ready)
             snapshot = await self._snapshot(db, room)
         await self.publish(snapshot)
         return snapshot

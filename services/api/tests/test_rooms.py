@@ -109,6 +109,26 @@ async def test_expired_presence_changes_snapshot_revision(room_setup):
     assert not expired.members[0].connected
 
 
+async def test_playback_ready_does_not_follow_reconnect(room_setup):
+    rooms, live, host, friend, snapshot, invite = room_setup
+    room_id = snapshot.room_id
+    connected = await rooms.connect(host, room_id, "one")
+    ready = await rooms.set_playback_ready(host, room_id, "one", True)
+    assert ready.members[0].playback_ready
+    assert not ready.members[0].ready
+    assert ready.revision > connected.revision
+    repeated = await rooms.set_playback_ready(host, room_id, "one", True)
+    assert repeated.revision == ready.revision
+    await rooms.connect(host, room_id, "two")
+    await rooms.disconnect(host, room_id, "one")
+    fresh = await rooms.snapshot(host, room_id)
+    assert not fresh.members[0].playback_ready
+    assert fresh.revision > ready.revision
+    with pytest.raises(ApiError) as error:
+        await rooms.set_playback_ready(host, room_id, "one", True)
+    assert error.value.code == "not_connected"
+
+
 async def test_duplicate_chat_is_inserted_once(room_setup, database):
     rooms, live, host, friend, snapshot, invite = room_setup
     command_id = str(uuid4())

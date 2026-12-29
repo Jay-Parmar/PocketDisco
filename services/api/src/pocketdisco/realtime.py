@@ -126,6 +126,10 @@ class Connection:
             payload = ReadyPayload.model_validate(command.payload)
             await self.rooms.set_ready(self.identity, self.room_id, payload.ready)
             await self.ack(command)
+        elif command.type == "playback.ready":
+            payload = ReadyPayload.model_validate(command.payload)
+            await self.rooms.set_playback_ready(self.identity, self.room_id, self.id, payload.ready)
+            await self.ack(command)
         elif command.type == "chat.send":
             payload = ChatPayload.model_validate(command.payload)
             await self.rooms.chat(

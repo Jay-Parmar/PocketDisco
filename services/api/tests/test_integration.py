@@ -89,11 +89,12 @@ async def test_real_presence_expiry_clears_ready(real_stores):
     database, live = real_stores
     await live.connect("room", "user", "a")
     await live.set_ready("room", "user", True)
+    await live.set_playback_ready("room", "user", "a", True)
     assert await live.touch("room", "user", "a")
-    assert await live.presence("room") == ({"user"}, {"user"})
+    assert await live.presence("room") == ({"user"}, {"user"}, {("user", "a")})
     await live.redis.zadd(live.key("room:room:connections"), {"user:a": 0})
     assert not await live.touch("room", "user", "a")
-    assert await live.presence("room") == (set(), set())
+    assert await live.presence("room") == (set(), set(), set())
 
 
 async def test_real_rate_limit_is_atomic(real_stores):

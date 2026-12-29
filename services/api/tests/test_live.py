@@ -40,18 +40,32 @@ async def test_presence_tracks_multiple_connections(settings):
     await live.connect("room", "user", "b")
     await live.set_ready("room", "user", True)
     await live.disconnect("room", "user", "a")
-    assert await live.presence("room") == ({"user"}, {"user"})
+    assert await live.presence("room") == ({"user"}, {"user"}, set())
     await live.disconnect("room", "user", "b")
-    assert await live.presence("room") == (set(), set())
+    assert await live.presence("room") == (set(), set(), set())
+
+
+async def test_playback_readiness_is_per_connection(settings):
+    live = MemoryLive(settings)
+    await live.connect("room", "user", "first")
+    await live.connect("room", "user", "other")
+    await live.set_playback_ready("room", "user", "first", True)
+    assert await live.presence("room") == ({"user"}, set(), {("user", "first")})
+    await live.disconnect("room", "user", "first")
+    assert await live.presence("room") == ({"user"}, set(), set())
+    await live.set_playback_ready("room", "user", "other", True)
+    await live.remove_user("room", "user")
+    assert await live.presence("room") == (set(), set(), set())
 
 
 async def test_presence_expires_and_clears_ready(settings):
     live = MemoryLive(settings)
     await live.connect("room", "user", "a")
     await live.set_ready("room", "user", True)
+    await live.set_playback_ready("room", "user", "a", True)
     live.connections["room"]["user:a"] = time.monotonic() - 1
     assert not await live.touch("room", "user", "a")
-    assert await live.presence("room") == (set(), set())
+    assert await live.presence("room") == (set(), set(), set())
 
 
 async def test_connections_are_bounded(settings):

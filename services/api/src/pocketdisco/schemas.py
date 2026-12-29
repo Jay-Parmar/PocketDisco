@@ -56,6 +56,7 @@ class MemberView(BaseModel):
     display_name: str
     role: Literal["host", "listener"]
     ready: bool
+    playback_ready: bool
     connected: bool
 
 
@@ -79,7 +80,7 @@ class Snapshot(BaseModel):
 
 class Command(BaseModel):
     v: Literal[1]
-    type: Literal["member.ready", "chat.send", "sync.request", "ping"]
+    type: Literal["member.ready", "playback.ready", "chat.send", "sync.request", "ping"]
     command_id: UUID
     payload: dict = Field(default_factory=dict)
 
