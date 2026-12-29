@@ -1,6 +1,9 @@
 gradle.projectsEvaluated {
     def app = rootProject.findProject(":app")
     if (app == null) return
+    def packaging = app.tasks.named("packageReleaseBundle").get()
+    assert packaging.dependsOn.any { it instanceof TaskProvider && it.name == "verifyReleaseApiOrigin" }
+
     def parse = app.ext.releaseApiOrigin
     def origin = "https://api.pocketdisco.app"
     assert parse(origin) == origin

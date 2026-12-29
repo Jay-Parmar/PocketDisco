@@ -102,9 +102,9 @@ key. Writes are serialized and checked before leaving or switching servers.
 Session preferences are excluded from cloud backup and device transfer. This
 does not provide account recovery after uninstall or device loss.
 
-The release endpoint remains `https://api.invalid`, signing is unconfigured,
-and privacy/deletion/retention/moderation work remains open. An unsigned release
-build only checks compilation and shrinking, not release readiness.
+Without a configured endpoint, unsigned release APKs use `https://api.invalid`
+for build checks only. Release bundles require `POCKETDISCO_API_URL`.
+Signing, privacy, deletion, retention and moderation remain open.
 
 On 2026-10-07, `npm audit` reports 53 affected dependency entries across two
 upstream advisories: [braces](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm)
