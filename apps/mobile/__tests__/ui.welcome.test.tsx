@@ -156,6 +156,36 @@ test('retains the name when switching modes and validates the invite', async () 
   });
 });
 
+test('shows the code from a pasted invitation before joining', async () => {
+  const props = await render();
+  await fill('display-name-input', 'Sam');
+  await press('join-tab');
+  const field = () => input('invite-code-input').props;
+  expect(field().accessibilityHint).toContain('Paste');
+  const invite = 'Join Night shift on PocketDisco. Room code: ABCD2345EFGH';
+  await fill('invite-code-input', invite.slice(0, field().maxLength));
+  expect(field().value).toBe('ABCD2345EFGH');
+  expect(props.onJoin).not.toHaveBeenCalled();
+  await act(async () => field().onSubmitEditing());
+  expect(props.onJoin).toHaveBeenCalledWith({
+    displayName: 'Sam',
+    inviteCode: 'ABCD2345EFGH',
+  });
+});
+
+test('does not truncate an invalid paste to a valid room code', async () => {
+  const props = await render();
+  await fill('display-name-input', 'Sam');
+  await press('join-tab');
+  const { maxLength } = input('invite-code-input').props;
+  await fill('invite-code-input', 'ABCD2345EFGH1'.slice(0, maxLength));
+  await press('join-room-button');
+  expect(props.onJoin).not.toHaveBeenCalled();
+  expect(input('invite-code-input').props.accessibilityHint).toContain(
+    'Enter the 12-character code',
+  );
+});
+
 test('disables room edits and duplicate submits while joining', async () => {
   const props = await render({ busy: 'joining' });
   expect(button('create-room-button').props.disabled).toBe(true);

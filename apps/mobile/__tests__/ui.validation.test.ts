@@ -30,17 +30,32 @@ describe('room form validation', () => {
     expect(validateRoomName('a'.repeat(80))).toBeUndefined();
   });
 
-  test('normalizes a shared invite code', () => {
-    expect(normalizeInviteCode(' abcd2345efgh ')).toBe('ABCD2345EFGH');
-    expect(validateInviteCode(' abcd2345efgh ')).toBeUndefined();
+  test.each([
+    ' abcd2345efgh ',
+    'abcd 2345 efgh',
+    'ABCD-2345-EFGH',
+    'Join Sam’s set 🎧 on PocketDisco. Room code: ABCD2345EFGH',
+    `Join ${'x'.repeat(80)} on PocketDisco. Room code: ABCD2345EFGH\n`,
+  ])('normalizes an invite %p', value => {
+    expect(normalizeInviteCode(value)).toBe('ABCD2345EFGH');
+    expect(validateInviteCode(value)).toBeUndefined();
   });
 
-  test.each(['123', 'ABCDEFGHIJKL', 'ABCD2345EFG!', 'ABCD2345EFGHJ'])(
-    'rejects an invalid invite %p',
-    value => {
-      expect(validateInviteCode(value)).toBeDefined();
-    },
-  );
+  test.each([
+    '123',
+    'ABCDEFGHIJKL',
+    'ABCD2345EFG!',
+    'ABCD2345EFGHJ',
+    'ABCD2345EFß',
+    'ABCD-2345 EFGH',
+    'ABCD2345EFGH 123456789ABC',
+    'https://rooms.example.com/ABCD2345EFGH',
+    'Join   on PocketDisco. Room code: ABCD2345EFGH',
+    'Join Mix on PocketDisco. Room code: ABCD2345EFGH extra',
+    'Join Mix on PocketDisco. Room code: ABCD2345EFGH Join Set on PocketDisco. Room code: 123456789ABC',
+  ])('rejects an invalid invite %p', value => {
+    expect(validateInviteCode(value)).toBeDefined();
+  });
 
   test.each(['http://127.0.0.1:8000', 'https://rooms.example.com/'])(
     'accepts a server origin %p',
