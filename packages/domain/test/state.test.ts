@@ -37,6 +37,28 @@ test('room playback and audio readiness are optional on older servers', () => {
   }
 });
 
+test('music snapshots bound positions to the track even if the catalog was disabled', () => {
+  const playback = {
+    item_id: 'cc0-technological-messup-v1', status: 'paused', revision: 3,
+    anchor_position_ms: 106667, anchor_server_time_ms: 24000,
+  };
+  const wire = {...snapshot(5), test_catalog: 'pocketdisco-cc0-test-v1', playback};
+  assert.deepEqual(parseSnapshot(wire), wire);
+  assert.deepEqual(parseSnapshot({...snapshot(), test_catalog: null}), snapshot());
+  for (const test_catalog of [null, undefined]) {
+    assert.deepEqual(parseSnapshot({...wire, test_catalog}), {...snapshot(5), playback});
+  }
+  for (const test_catalog of [true, 'pocketdisco-cc0-test-v2']) {
+    assert.throws(() => parseSnapshot({...wire, test_catalog}), ProtocolError);
+  }
+  for (const change of [
+    {item_id: 'constructor'}, {item_id: '__proto__'}, {item_id: 'cc0-electric-v2'},
+    {item_id: 'generated-pulse'}, {anchor_position_ms: 106668},
+  ]) {
+    assert.throws(() => parseSnapshot({...wire, playback: {...playback, ...change}}), ProtocolError);
+  }
+});
+
 test('a complete snapshot closes any revision gap', () => {
   const next = snapshotEvent(12);
   assert.equal(reduceRoom(snapshot(2), next), next.payload);

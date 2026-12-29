@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {estimateClock, playbackPosition} from '../src/index.ts';
+import {estimateClock, playbackPosition, roomTracks, TEST_CATALOG_ID} from '../src/index.ts';
 
 const playing = {
   item_id: 'generated-pulse' as const,
@@ -16,6 +17,21 @@ test('playback follows the server anchor without running early or past the clip'
   assert.equal(playbackPosition(playing, 100_800), 5800);
   assert.equal(playbackPosition(playing, 130_000), 24_000);
   assert.equal(playbackPosition({...playing, status: 'paused'}, 130_000), 5000);
+});
+
+test('room tracks match the reviewed catalog credits and presentation lengths', () => {
+  const path = new URL('../../../assets/test-audio/catalog.json', import.meta.url);
+  const catalog = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(TEST_CATALOG_ID, catalog.catalog_id);
+  assert.equal(Object.keys(roomTracks).length, catalog.tracks.length + 1);
+  for (const track of catalog.tracks) {
+    assert.deepEqual(roomTracks[track.id], {
+      title: track.title, artist: track.artist, sourcePage: track.source_page, durationMs: track.duration_ms,
+    });
+    const timeline = {...playing, item_id: track.id};
+    assert.equal(playbackPosition(timeline, 130_000), 35_000);
+    assert.equal(playbackPosition(timeline, 400_000), track.duration_ms);
+  }
 });
 
 test('clock uses the midpoint and median offset of the three fastest samples', () => {

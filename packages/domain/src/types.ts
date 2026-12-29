@@ -1,3 +1,5 @@
+import type {roomTracks, TEST_CATALOG_ID} from './timeline.ts';
+
 export type User = {
   id: string;
   display_name: string;
@@ -27,8 +29,10 @@ export type ChatMessage = {
   created_at_ms: number;
 };
 
+export type RoomTrackId = keyof typeof roomTracks;
+
 export type RoomPlayback = {
-  item_id: 'generated-pulse';
+  item_id: RoomTrackId;
   revision: number;
   status: 'playing' | 'paused';
   anchor_position_ms: number;
@@ -40,6 +44,7 @@ export type RoomSnapshot = {
   name: string;
   revision: number;
   provider: 'generated_demo';
+  test_catalog?: typeof TEST_CATALOG_ID;
   playback?: RoomPlayback;
   host_id: string;
   members: RoomMember[];

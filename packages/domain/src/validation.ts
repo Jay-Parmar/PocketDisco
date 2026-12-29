@@ -1,4 +1,4 @@
-import {PULSE_DURATION_MS} from './timeline.ts';
+import {isRoomTrackId, roomTracks, TEST_CATALOG_ID} from './timeline.ts';
 import type {ChatMessage, RoomMember, RoomPlayback, RoomSnapshot, ServerEvent, Session} from './types.ts';
 
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -58,7 +58,7 @@ function member(value: unknown): RoomMember {
 function playback(value: unknown): RoomPlayback {
   const data = object(value);
   const position = integer(data.anchor_position_ms);
-  if (data.item_id !== 'generated-pulse' || position > PULSE_DURATION_MS
+  if (!isRoomTrackId(data.item_id) || position > roomTracks[data.item_id].durationMs
     || (data.status !== 'playing' && data.status !== 'paused')) {
     throw new ProtocolError();
   }
@@ -98,6 +98,7 @@ export function parseSession(value: unknown): Session {
 export function parseSnapshot(value: unknown): RoomSnapshot {
   const data = object(value);
   if (data.provider !== 'generated_demo'
+    || (data.test_catalog != null && data.test_catalog !== TEST_CATALOG_ID)
     || !Array.isArray(data.members) || data.members.length === 0 || data.members.length > 25
     || !Array.isArray(data.messages) || data.messages.length > 50) {
     throw new ProtocolError();
@@ -105,6 +106,7 @@ export function parseSnapshot(value: unknown): RoomSnapshot {
   const members = data.members.map(member);
   const messages = data.messages.map(message);
   const host = parseUuid(data.host_id);
+  const catalogEnabled = data.test_catalog === TEST_CATALOG_ID;
   if (new Set(members.map(item => item.user_id)).size !== members.length
     || new Set(messages.map(item => item.id)).size !== messages.length
     || members.filter(item => item.role === 'host').length !== 1
@@ -116,6 +118,7 @@ export function parseSnapshot(value: unknown): RoomSnapshot {
     name: text(data.name, 80),
     revision: integer(data.revision),
     provider: data.provider,
+    ...(catalogEnabled ? {test_catalog: TEST_CATALOG_ID} : {}),
     ...(data.playback === undefined ? {} : {playback: playback(data.playback)}),
     host_id: host,
     members,
