@@ -58,6 +58,7 @@ const mockResume = jest.fn<
   Promise<RoomSnapshot>,
   [mockRoomClient, string, string | undefined]
 >();
+const mockEnter = jest.fn<Promise<RoomSnapshot>, [mockRoomClient]>();
 
 class mockRoomClient {
   private state: ClientState = {
@@ -108,14 +109,8 @@ class mockRoomClient {
     this.emit({ session: next, snapshot: null, inviteCode: null, error: null });
     return next;
   });
-  createRoom = jest.fn(async () => {
-    this.emit({ snapshot, inviteCode, connection: 'connected' });
-    return snapshot;
-  });
-  joinRoom = jest.fn(async () => {
-    this.emit({ snapshot, inviteCode, connection: 'connected' });
-    return snapshot;
-  });
+  createRoom = jest.fn(() => mockEnter(this));
+  joinRoom = jest.fn(() => mockEnter(this));
   setReady = jest.fn().mockResolvedValue('command-id');
   sendChat = jest.fn().mockResolvedValue('command-id');
 }
@@ -186,6 +181,11 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockClients.length = 0;
   mockResume.mockReset().mockImplementation(succeedResume);
+  mockEnter
+    .mockReset()
+    .mockImplementation(client =>
+      succeedResume(client, snapshot.room_id, inviteCode),
+    );
   native.getSettings.mockReturnValue({
     apiUrl: baseUrl,
     allowLocalServer: true,
@@ -290,6 +290,140 @@ test('retains room and invite after a failed resume and can retry', async () => 
   expect(mockResume).toHaveBeenCalledTimes(2);
   expect(room.state.snapshot).toEqual(snapshot);
   expect(room.state.inviteCode).toBe(inviteCode);
+});
+
+test.each([
+  ['join', 'Sam', new ClientError('room_not_found', 'Bad invite.', false, 404)],
+  ['join', 'Lee', new ClientError('forbidden', 'Access denied.', false, 403)],
+  ['create', 'Lee', new ClientError('request_timeout', 'Timed out.', true)],
+] as const)(
+  'keeps the saved room when %s as %s fails after an offline launch',
+  async (action, name, failure) => {
+    mockResume.mockRejectedValueOnce(new Error('Offline'));
+    await render();
+    const original = currentClient();
+    mockEnter.mockImplementationOnce(async client => {
+      client.emit({ error: failure });
+      throw failure;
+    });
+    await act(async () => {
+      await room[action](name, action === 'join' ? '123456789ABC' : 'Morning');
+    });
+    expect(room.error).toBe(failure.message);
+    expect(room.canResume).toBe(true);
+    expect(room.state.session).toEqual(session);
+    expect(native.save).not.toHaveBeenCalled();
+    await act(async () => room.retry());
+    expect(mockResume).toHaveBeenLastCalledWith(
+      original,
+      snapshot.room_id,
+      inviteCode,
+    );
+    expect(room.state.snapshot).toEqual(snapshot);
+    expect(room.error).toBeNull();
+  },
+);
+
+test('persists a token refresh without losing the old room on a rejected invite', async () => {
+  mockResume.mockRejectedValueOnce(new Error('Offline'));
+  await render();
+  const rotated = { ...session, refresh_token: 'new-refresh' };
+  mockEnter.mockImplementationOnce(async client => {
+    const failure = new ClientError(
+      'room_not_found',
+      'Bad invite.',
+      false,
+      404,
+    );
+    client.emit({ session: rotated });
+    client.emit({ error: failure });
+    throw failure;
+  });
+  await act(async () => room.join('Sam', '123456789ABC'));
+  await changeState('background');
+  expect(lastRecord()).toEqual({
+    baseUrl,
+    session: rotated,
+    roomId: snapshot.room_id,
+    inviteCode,
+  });
+  await changeState('active');
+  expect(room.state.session).toEqual(rotated);
+  expect(room.state.snapshot).toEqual(snapshot);
+  expect(room.error).toBeNull();
+});
+
+test('keeps the old guest if a different guest loses membership before opening the room', async () => {
+  mockResume.mockRejectedValueOnce(new Error('Offline'));
+  await render();
+  mockEnter.mockImplementationOnce(async client => {
+    client.emit({ snapshot, inviteCode, connection: 'connecting' });
+    client.emit({
+      snapshot: null,
+      inviteCode: null,
+      connection: 'offline',
+      error: new ClientError('room_unavailable', 'Room closed.'),
+    });
+    return snapshot;
+  });
+  await act(async () => room.join('Lee', '123456789ABC'));
+  expect(room.state.session).toEqual(session);
+  expect(room.error).toBe('Room closed.');
+  expect(room.canResume).toBe(true);
+  expect(native.save).not.toHaveBeenCalled();
+});
+
+test('a foreground event cannot resume the old room while joining another', async () => {
+  mockResume.mockRejectedValueOnce(new Error('Offline'));
+  await render();
+  const joined = deferred<void>();
+  const next = { ...snapshot, room_id: '30000000-0000-4000-8000-000000000001' };
+  mockEnter.mockImplementationOnce(async client => {
+    await joined.promise;
+    client.emit({
+      snapshot: next,
+      inviteCode: '123456789ABC',
+      connection: 'connected',
+    });
+    return next;
+  });
+  let joining!: Promise<void>;
+  await act(async () => {
+    joining = room.join('Lee', '123456789ABC');
+  });
+  await changeState('background');
+  await changeState('active');
+  expect(mockResume).toHaveBeenCalledTimes(1);
+  expect(native.save).not.toHaveBeenCalled();
+  await act(async () => {
+    joined.resolve(undefined);
+    await joining;
+  });
+  expect(room.state.snapshot).toEqual(next);
+  expect(lastRecord()).toMatchObject({
+    session: { user: { display_name: 'Lee' } },
+    roomId: next.room_id,
+    inviteCode: '123456789ABC',
+  });
+});
+
+test('blocks replacement requests during a foreground room restore', async () => {
+  mockResume.mockRejectedValueOnce(new Error('Offline'));
+  await render();
+  const resume = deferred<void>();
+  mockResume.mockImplementationOnce(async (client, id, code) => {
+    await resume.promise;
+    return succeedResume(client, id, code);
+  });
+  await changeState('background');
+  await changeState('active');
+  expect(room.busy).toBe('room');
+  await act(async () => room.create('Lee', 'Morning'));
+  expect(mockEnter).not.toHaveBeenCalled();
+  await act(async () => resume.resolve(undefined));
+  expect(room.state.session).toEqual(session);
+  expect(room.state.snapshot).toEqual(snapshot);
+  expect(room.busy).toBeNull();
 });
 
 test('clears a cold-start connection error after foreground recovery', async () => {
@@ -586,18 +720,23 @@ test('does not attach a new server until its credential-free record is saved', a
 });
 
 test('keeps the old origin on a failed secure save and supports retry', async () => {
-  native.load.mockResolvedValue(saved(null));
+  mockResume.mockRejectedValueOnce(new Error('Offline'));
   await render();
+  const original = currentClient();
   native.save.mockRejectedValueOnce(new Error('Storage unavailable'));
   await act(async () => {
     expect(await room.saveServer('http://192.0.2.10:8000')).toBe(false);
   });
   expect(room.baseUrl).toBe(baseUrl);
-  expect(room.state.session).toBeNull();
+  expect(room.state.session).toEqual(session);
+  expect(room.canResume).toBe(true);
+  expect(original.signOut).not.toHaveBeenCalled();
   await act(async () => {
     expect(await room.saveServer('http://192.0.2.10:8000')).toBe(true);
   });
   expect(native.save).toHaveBeenCalledTimes(2);
+  expect(original.signOut).toHaveBeenCalledTimes(1);
+  expect(room.canResume).toBe(false);
   expect(room.baseUrl).toBe('http://192.0.2.10:8000');
 });
 

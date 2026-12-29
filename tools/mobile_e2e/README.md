@@ -60,7 +60,9 @@ restores it even if the UI check fails, without replacing a conflicting mapping
 created by another process.
 
 The test creates one room, joins each guest, checks presence and readiness on
-every selected device, exchanges chat, backgrounds the first guest, restarts
+every selected device, and exchanges chat. The first guest checks that an
+incoming message updates the Chat shortcut from Audio and that opening Chat
+clears the count. The runner then backgrounds the first guest, restarts
 the host process, and retries the last guest's saved room after an offline
 cold start. With two clients, the same guest performs both recovery checks.
 Successful runs leave the guests first and the host last through the UI. Guest accounts,

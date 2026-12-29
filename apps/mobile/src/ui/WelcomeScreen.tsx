@@ -77,11 +77,9 @@ export function WelcomeScreen({
     }
     if (mode === 'create' && !validateRoomName(roomName)) {
       onCreate({ displayName: displayName.trim(), roomName: roomName.trim() });
-    } else if (mode === 'join' && !validateInviteCode(inviteCode)) {
-      onJoin({
-        displayName: displayName.trim(),
-        inviteCode: normalizeInviteCode(inviteCode),
-      });
+    } else if (mode === 'join') {
+      const code = normalizeInviteCode(inviteCode);
+      if (code) onJoin({ displayName: displayName.trim(), inviteCode: code });
     }
   }
 
@@ -196,10 +194,11 @@ export function WelcomeScreen({
                 label="Invite code"
                 inputRef={secondInput}
                 placeholder="12-character room code"
-                hint="Get a code from the person who created the room."
+                hint="Paste the full invite or enter the 12-character code."
                 value={inviteCode}
-                onChangeText={setInviteCode}
-                maxLength={12}
+                onChangeText={value =>
+                  setInviteCode(normalizeInviteCode(value) || value)
+                }
                 autoCapitalize="characters"
                 autoCorrect={false}
                 editable={!busy}

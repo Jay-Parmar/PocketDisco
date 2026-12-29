@@ -17,6 +17,11 @@ from tools.mobile_e2e.run import port_number
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = ("Room Host", "Room Friend A", "Room Friend B")
 ROOM_NAME = "PocketDisco Room Test"
+LEAVE_MESSAGES = {
+    "Leaving as the last member closes the room and ends the invite.",
+    "Another member will become host when you leave.",
+    "You’ll need a valid invite to rejoin.",
+}
 HINTS = {
     "display-name-input": "What should we call you?",
     "room-name-input": "Friday night feels",
@@ -37,7 +42,9 @@ STAGES = {
     "joined_members",
     "set_ready",
     "ready_members",
+    "open_audio",
     "send_chat",
+    "unread_chat",
     "receive_chat",
     "background_friend",
     "friend_away",
@@ -342,6 +349,18 @@ class RoomDevice(ProductDevice):
             small_scroll=True,
         )
 
+    def unread(self, count):
+        label = "Chat"
+        if count:
+            label += f", {count} new message{'s' if count != 1 else ''}"
+        self.wait_ui(
+            lambda nodes: any(
+                node.get("resource-id") == "room-nav-chat"
+                and node.get("content-desc") == label
+                for node in nodes
+            )
+        )
+
     def message(self, body):
         self.tap_id("room-nav-chat")
         self.wait_ui(
@@ -386,7 +405,7 @@ class RoomDevice(ProductDevice):
     def confirm_leave(self):
         def confirmation(nodes):
             texts = {node.get("text") for node in nodes}
-            if not {"Leave this room?", "You can return with the room code."} <= texts:
+            if "Leave this room?" not in texts or LEAVE_MESSAGES.isdisjoint(texts):
                 return None
             return next(
                 (
@@ -462,11 +481,18 @@ def exercise(devices, mappings, passed, progress=None):
     messages = ("Hello from the host", "Hello from friend A", "Hello from friend B")[
         : len(devices)
     ]
+    progress("open_audio", 2)
+    friend.tap_id("room-nav-audio")
     for index, (device, message) in enumerate(
         zip(devices, messages, strict=True), start=1
     ):
         progress("send_chat", index)
         device.send(message)
+        if device is host:
+            progress("unread_chat", 2)
+            friend.unread(1)
+            friend.message(message)
+            friend.unread(0)
     for index, device in enumerate(devices, start=1):
         progress("receive_chat", index)
         for message in messages:
