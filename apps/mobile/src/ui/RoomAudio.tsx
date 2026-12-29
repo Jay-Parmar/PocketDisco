@@ -54,12 +54,14 @@ export function RoomAudio(props: Props) {
       alive = false;
     };
   }, [offered]);
-  if (props.track.item_id !== 'generated-pulse' && !(offered && bundled)) {
+  if (
+    props.track.item_id !== 'generated-pulse' &&
+    offered &&
+    bundled === null
+  ) {
     return (
       <Text style={styles.body} accessibilityLiveRegion="polite">
-        {offered && bundled === null
-          ? 'Checking available tracks...'
-          : 'This track is not included in this build. Ask the host to choose Pocket pulse.'}
+        Checking available tracks...
       </Text>
     );
   }
@@ -69,6 +71,7 @@ export function RoomAudio(props: Props) {
 function RoomPlayer({
   client,
   track,
+  catalog,
   members,
   host,
   connected,
@@ -91,6 +94,26 @@ function RoomPlayer({
   const playing = state.status === 'playing' || state.status === 'scheduled';
   const disabled = !connected || !enabled || !ready || busy;
   const song = roomTracks[track.item_id];
+  if (song.sourcePage && !hasMusic) {
+    return (
+      <View style={styles.card}>
+        <Text style={styles.body} accessibilityLiveRegion="polite">
+          This track is not included in this build.
+          {!host && ' Ask the host to choose Pocket pulse.'}
+        </Text>
+        {host && catalog === TEST_CATALOG_ID && (
+          <Button
+            label="Switch room to Pocket pulse"
+            testID="room-reset-pulse"
+            disabled={!connected || !enabled}
+            busy={busy}
+            onPress={() => select('generated-pulse')}
+          />
+        )}
+        {error && <Text style={styles.error}>{error}</Text>}
+      </View>
+    );
+  }
   const duration = song.durationMs;
   const elapsed = Math.min(duration, state.positionMs);
   const width: `${number}%` = `${(elapsed / duration) * 100}%`;

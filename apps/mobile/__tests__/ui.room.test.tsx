@@ -197,9 +197,18 @@ test('a listener sees song credits and minute-based progress but no picker', asy
   ).toBe('1:05 of 3:21');
 });
 
-test('an app without test music never offers to play an unavailable song', async () => {
-  await renderAudio('sam', musicRoom);
+test('a host without test music can reset the room without starting audio', async () => {
+  const client = await renderAudio('sam', musicRoom);
   expect(button('room-track-picker')).toBeUndefined();
+  expect(button('room-sync-toggle')).toBeUndefined();
+  await press('room-reset-pulse');
+  expect(client.selectTrack).toHaveBeenCalledWith('generated-pulse', 7);
+  expect(client.controlPlayback).not.toHaveBeenCalled();
+});
+
+test('listeners without test music cannot replace the room track', async () => {
+  await renderAudio('lee', musicRoom);
+  expect(button('room-reset-pulse')).toBeUndefined();
   expect(button('room-sync-toggle')).toBeUndefined();
   expect(JSON.stringify(screen.toJSON())).toContain(
     'not included in this build',
@@ -214,7 +223,7 @@ test('only joined audio hosts can play and seek the room demo', async () => {
   expect(button('room-sync-play-pause')).toBeUndefined();
   expect(JSON.stringify(screen.toJSON())).toContain('1 of 2 ready');
   await press('room-sync-toggle');
-  expect(client.setPlaybackReady).toHaveBeenCalledWith(true);
+  expect(client.setPlaybackReady).toHaveBeenCalledWith(true, 'generated-pulse');
   expect(button('demo-play-pause')).toBeUndefined();
   expect(
     screen.root.findByProps({ testID: 'room-sync-status' }).props.children,
