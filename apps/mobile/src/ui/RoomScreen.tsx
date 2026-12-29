@@ -397,6 +397,7 @@ function RoomContent({
               <RoomAudio
                 client={audioClient}
                 track={room.playback}
+                catalog={room.test_catalog}
                 members={room.members}
                 host={room.host_id === currentUserId}
                 connected={connected}

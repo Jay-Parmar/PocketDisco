@@ -1,16 +1,25 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import type { RoomPlayback } from '../../../../packages/domain/src/types';
-import { demoTrack } from '../playback';
+import React, { useEffect, useState } from 'react';
+import { Alert, Linking, StyleSheet, Text, View } from 'react-native';
+import type {
+  RoomPlayback,
+  RoomSnapshot,
+} from '../../../../packages/domain/src/types';
+import {
+  roomTracks,
+  TEST_CATALOG_ID,
+} from '../../../../packages/domain/src/timeline';
+import AudioPlayback from '../native/NativeAudioPlayback';
 import { useRoomPlayback, type AudioClient } from '../useRoomPlayback';
 import { Button } from './components';
-import { DemoPlayer } from './DemoPlayer';
+import { DemoPlayer, timeLabel } from './DemoPlayer';
+import { TrackPicker } from './TrackPicker';
 import { colors } from './theme';
 import type { RoomMember } from './types';
 
 type Props = {
   client: AudioClient;
   track: RoomPlayback;
+  catalog?: RoomSnapshot['test_catalog'];
   members: readonly RoomMember[];
   host: boolean;
   connected: boolean;
@@ -28,25 +37,61 @@ const labels = {
   error: 'Stopped',
 };
 
-function timestamp(ms: number) {
-  return `0:${String(Math.floor(ms / 1000)).padStart(2, '0')}`;
+export function RoomAudio(props: Props) {
+  const [bundled, setBundled] = useState<boolean | null>(null);
+  const offered = props.catalog === TEST_CATALOG_ID;
+  useEffect(() => {
+    if (!offered) return;
+    let alive = true;
+    AudioPlayback.getCapabilities()
+      .then(caps => {
+        if (alive) setBundled(caps.testCatalog === true);
+      })
+      .catch(() => {
+        if (alive) setBundled(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [offered]);
+  if (props.track.item_id !== 'generated-pulse' && !(offered && bundled)) {
+    return (
+      <Text style={styles.body} accessibilityLiveRegion="polite">
+        {offered && bundled === null
+          ? 'Checking available tracks...'
+          : 'This track is not included in this build. Ask the host to choose Pocket pulse.'}
+      </Text>
+    );
+  }
+  return <RoomPlayer {...props} hasMusic={offered && !!bundled} />;
 }
 
-export function RoomAudio({
+function RoomPlayer({
   client,
   track,
   members,
   host,
   connected,
   enabled,
-}: Props) {
-  const { active, ready, busy, state, uncertaintyMs, error, toggle, control } =
-    useRoomPlayback(client, track, connected);
+  hasMusic,
+}: Props & { hasMusic: boolean }) {
+  const {
+    active,
+    ready,
+    busy,
+    state,
+    uncertaintyMs,
+    error,
+    toggle,
+    control,
+    select,
+  } = useRoomPlayback(client, track, connected);
   const online = members.filter(member => member.connected);
   const count = online.filter(member => member.playback_ready).length;
   const playing = state.status === 'playing' || state.status === 'scheduled';
   const disabled = !connected || !enabled || !ready || busy;
-  const duration = demoTrack.durationMs;
+  const song = roomTracks[track.item_id];
+  const duration = song.durationMs;
   const elapsed = Math.min(duration, state.positionMs);
   const width: `${number}%` = `${(elapsed / duration) * 100}%`;
   const status = !connected
@@ -63,14 +108,31 @@ export function RoomAudio({
             style={styles.count}
           >{`${count} of ${online.length} ready`}</Text>
         </View>
-        <Text style={styles.title} accessibilityRole="header">
-          {demoTrack.title}
+        <Text
+          style={styles.title}
+          accessibilityRole="header"
+          testID="room-sync-title"
+        >
+          {song.title}
         </Text>
+        {song.sourcePage && (
+          <Text
+            accessibilityRole="link"
+            style={styles.credit}
+            onPress={() =>
+              Linking.openURL(song.sourcePage).catch(() =>
+                Alert.alert('Could not open track credits.'),
+              )
+            }
+          >
+            {song.artist} · OpenGameArt · CC0 1.0
+          </Text>
+        )}
         {!active ? (
           <Text style={styles.body}>
             {host
-              ? 'Join the 24-second demo, then start it for everyone who joined.'
-              : 'Join the 24-second demo to follow the host on this phone.'}
+              ? 'Join audio, then start the track for everyone listening.'
+              : 'Join audio to follow the host on this phone.'}
           </Text>
         ) : (
           <View style={styles.panel}>
@@ -83,7 +145,7 @@ export function RoomAudio({
                 {status}
               </Text>
               <Text style={styles.time}>
-                {timestamp(elapsed)} / {timestamp(duration)}
+                {timeLabel(elapsed)} / {timeLabel(duration)}
               </Text>
             </View>
             <View
@@ -95,7 +157,7 @@ export function RoomAudio({
                 min: 0,
                 max: duration,
                 now: elapsed,
-                text: `${timestamp(elapsed)} of ${timestamp(duration)}`,
+                text: `${timeLabel(elapsed)} of ${timeLabel(duration)}`,
               }}
             >
               <View style={[styles.fill, { width }]} />
@@ -161,7 +223,7 @@ export function RoomAudio({
           label={active ? 'Stop listening' : 'Join room audio'}
           tone={active ? 'outline' : 'dark'}
           testID="room-sync-toggle"
-          disabled={!active && (!connected || !enabled)}
+          disabled={!active && (!connected || !enabled || busy)}
           onPress={() => {
             if (active || (connected && enabled)) toggle();
           }}
@@ -171,6 +233,13 @@ export function RoomAudio({
               : 'Starts listening if the room is playing'
           }
         />
+        {hasMusic && host && (
+          <TrackPicker
+            current={track.item_id}
+            disabled={!enabled || !connected || busy || (active && !ready)}
+            onSelect={select}
+          />
+        )}
       </View>
       {!active && <DemoPlayer enabled={enabled} />}
     </>
@@ -205,6 +274,12 @@ const styles = StyleSheet.create({
     color: colors.ink,
   },
   body: { fontSize: 14, lineHeight: 20, color: colors.ink },
+  credit: {
+    color: colors.green,
+    textDecorationLine: 'underline',
+    fontSize: 14,
+    paddingVertical: 8,
+  },
   panel: {
     padding: 14,
     gap: 10,
