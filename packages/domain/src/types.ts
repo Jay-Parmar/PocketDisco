@@ -15,6 +15,7 @@ export type RoomMember = {
   display_name: string;
   role: 'host' | 'listener';
   ready: boolean;
+  playback_ready?: boolean;
   connected: boolean;
 };
 
@@ -39,6 +40,7 @@ export type RoomSnapshot = {
   name: string;
   revision: number;
   provider: 'generated_demo';
+  playback?: RoomPlayback;
   host_id: string;
   members: RoomMember[];
   messages: ChatMessage[];

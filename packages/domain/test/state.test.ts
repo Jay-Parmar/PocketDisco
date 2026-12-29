@@ -18,6 +18,25 @@ test('older and duplicate revisions leave state unchanged', () => {
   assert.equal(reduceRoom(current, snapshotEvent(3)), current);
 });
 
+test('room playback and audio readiness are optional on older servers', () => {
+  const playback = {
+    item_id: 'generated-pulse', status: 'playing', revision: 2,
+    anchor_position_ms: 5000, anchor_server_time_ms: 12000,
+  };
+  const members = [{...snapshot().members[0], playback_ready: true}];
+  const wire = {...snapshot(5), members, playback};
+  assert.deepEqual(parseSnapshot(snapshot()), snapshot());
+  assert.deepEqual(parseSnapshot(wire), wire);
+  assert.notEqual(parseSnapshot(wire).playback, playback);
+  assert.throws(() => parseSnapshot({...wire, members: [{...members[0], playback_ready: 1}]}), ProtocolError);
+  for (const change of [
+    {item_id: 'other'}, {status: 'waiting'}, {revision: -1}, {anchor_position_ms: -1},
+    {anchor_position_ms: 24001}, {anchor_server_time_ms: 1.5},
+  ]) {
+    assert.throws(() => parseSnapshot({...wire, playback: {...playback, ...change}}), ProtocolError);
+  }
+});
+
 test('a complete snapshot closes any revision gap', () => {
   const next = snapshotEvent(12);
   assert.equal(reduceRoom(snapshot(2), next), next.payload);
