@@ -15,6 +15,19 @@ network policies require review. Backups, cleartext traffic, debugging and
 test-only mode must be off.
 The internal Bluetooth and capture build should fail this check.
 
+## Audio packaging
+
+Run from the repository root:
+
+```sh
+python tools/android_release/check_audio.py internal apps/mobile/android/app/build/outputs/apk/internal/app-internal.apk
+python tools/android_release/check_audio.py release apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+Both variants must contain the original sound check. Internal also needs
+the three catalog hashes. Release rejects those files, including renamed
+byte-for-byte copies. This checks the APK, not Play-generated splits.
+
 ## 16 KiB preflight
 
 From the repository root, check a locally built universal APK with Python 3.10+:

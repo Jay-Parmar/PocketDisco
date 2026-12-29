@@ -37,6 +37,6 @@ without errors. A second independent conversion using the pinned Windows build
 produced identical audio hashes and an identical catalog. This is a file-level
 check, not a real-device playback or acoustic synchronization result.
 
-The FastAPI service does not serve these files. A later provider adapter may
-bundle them or use a separately configured media origin; each device must play
-its own copy. See [rebuild instructions](../../tools/media/README.md).
+The FastAPI service does not serve these files. Each device plays its
+own bundled copy in [internal test rooms](../../docs/08-mobile-alpha.md#internal-music-test).
+The release APK must exclude these files. See [rebuild instructions](../../tools/media/README.md).
