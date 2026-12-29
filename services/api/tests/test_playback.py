@@ -14,7 +14,7 @@ def command(action, revision=0, **payload):
     [
         {"action": "seek"},
         {"action": "seek", "position_ms": -1},
-        {"action": "seek", "position_ms": 24001},
+        {"action": "seek", "position_ms": 201274},
         {"action": "seek", "position_ms": True},
         {"action": "seek", "position_ms": "100"},
         {"action": "play", "position_ms": 0},
@@ -23,6 +23,12 @@ def command(action, revision=0, **payload):
         {"action": "play", "expected_revision": False},
         {"action": "play", "expected_revision": 2**53},
         {"action": "skip"},
+        {"action": "select"},
+        {"action": "select", "item_id": None},
+        {"action": "select", "item_id": "https://example.org/song.mp3"},
+        {"action": "select", "item_id": "cc0-electric-v1", "position_ms": 0},
+        {"action": "play", "item_id": "cc0-electric-v1"},
+        {"action": "seek", "position_ms": 10, "item_id": "generated-pulse"},
     ],
 )
 def test_invalid_command(payload):
@@ -80,3 +86,43 @@ def test_stale_command_cannot_override_newer_timeline():
     with pytest.raises(ApiError) as error:
         playing.apply(command("pause"), 4100)
     assert error.value.code == "conflict"
+
+
+@pytest.mark.parametrize(
+    ("item_id", "duration"),
+    [
+        ("generated-pulse", 24_000),
+        ("cc0-electric-v1", 201_273),
+        ("cc0-technological-messup-v1", 106_667),
+        ("cc0-technomania101-v1", 130_307),
+    ],
+)
+def test_selection_resets_playback_and_uses_the_selected_duration(item_id, duration):
+    playing = Playback().apply(command("play"), 1000)
+    selected = playing.apply(command("select", 1, item_id=item_id), 8000, test_catalog=True)
+    assert selected.status == "paused"
+    assert selected.item_id == item_id
+    assert selected.anchor_position_ms == 0
+    assert selected.anchor_server_time_ms == 8000
+    seek = selected.apply(command("seek", 2, position_ms=duration - 500), 9000)
+    resumed = seek.apply(command("play", 3), 10000)
+    assert resumed.item_id == item_id
+    assert resumed.anchor_position_ms == duration - 500
+    end = resumed.apply(command("pause", 4), 13100)
+    assert end.anchor_position_ms == duration
+    replay = end.apply(command("play", 5), 14000)
+    assert replay.item_id == item_id
+    assert replay.anchor_position_ms == 0
+    assert replay.status == "playing"
+
+
+def test_seek_limit_depends_on_current_item():
+    with pytest.raises(ApiError) as error:
+        Playback().apply(command("seek", position_ms=24001), 0)
+    assert error.value.code == "invalid_command"
+
+
+def test_catalog_is_off_by_default():
+    with pytest.raises(ApiError) as error:
+        Playback().apply(command("select", item_id="cc0-electric-v1"), 0)
+    assert error.value.code == "catalog_disabled"
