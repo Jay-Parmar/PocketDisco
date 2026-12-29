@@ -28,9 +28,64 @@ The internal package is `com.pocketdisco.internal`. Install
 For each selected device, run `adb reverse tcp:8000 tcp:8000`. The app defaults
 to `http://127.0.0.1:8000`; no Metro server is needed for this variant.
 
-[The smoke loop](../../tools/mobile_e2e/README.md) drives one USB phone and one
-emulator. Local SQLite tests are separate from the real PostgreSQL/Redis CI job.
-The current app has private rooms and chat, not music playback.
+For the deployed server, keep an SSH loopback tunnel running on PC port 18080
+and map device port 8000 to that port instead. Inspect existing mappings first;
+do not replace another test's mapping. The [deployment checkpoint](../../docs/11-deployment-proposal.md)
+records this private route and the separate public HTTPS gate. Disconnecting
+USB or stopping the tunnel makes this development address unreachable.
+
+The internal server selection is saved securely before guest sign-in, including
+across process restarts and expired sessions. Changing servers never carries
+the previous server's credentials to the new address. A confirmed reconnect
+clears its old connection error without hiding storage or chat failures.
+
+[The smoke loops](../../tools/mobile_e2e/README.md) cover two-device local tests
+and a three-device deployed-backend run with explicit device selection.
+Local SQLite tests are separate from the real PostgreSQL/Redis CI job.
+The app has private rooms, chat and a local generated-audio preview. Shared
+room playback is not connected yet.
+
+## Nearby audio test
+
+Debug and internal builds show a `Nearby audio (test)` card inside a connected
+room on Android 10 or newer. It opens the [shared capture lab engine](../../experiments/android-capture-relay/core/README.md),
+not a second relay implementation. Android 7 through 9 keep the room app and
+local preview, but cannot open this test.
+
+This is a separate nearby session with its own 128-bit code and paired Bluetooth
+devices. Internet room membership does not grant or restrict nearby admission.
+Share only authorized audio; Android consent and source capture policies still
+apply. The room connection pauses during the native handoff and reconnects on
+return. Back, returning to the room and leaving the room stop nearby audio.
+
+Release builds use a disabled bridge and do not depend on the nearby library.
+They contain no capture Activity, capture service or experiment permissions.
+The generated-audio preview below remains separate and unchanged.
+
+## Local audio preview
+
+The room's audio card plays the bundled 24-second `generated-pulse` test clip
+on this phone only. Joining or becoming ready never starts audio. Play, pause,
+five-second seeks and replay use the Kotlin Media3 adapter. Seeking pauses;
+resuming always needs another tap. Leaving the room releases the player.
+
+The adapter accepts only that bundled item, not arbitrary URLs or files.
+It waits for decoder readiness, schedules against Android's monotonic clock,
+and cancels pending starts on pause, seek, backgrounding, interruption or
+disconnect. Preparation times out after ten seconds. A callback more than
+250 ms late stops with an error instead of starting late. These are control
+limits, not a measured output-latency or synchronization guarantee.
+
+The [portable contract](../../packages/domain/src/playback.ts) reports native
+playhead observations and capabilities. JavaScript polls observations for the
+UI; it does not run the start timer. Mapping the server timeline to the native
+clock, room prepare/commit and acoustic verification remain next steps.
+
+[Audio provenance and generation checks](../../tools/demo_audio/README.md)
+are separate from the reviewed CC0 catalog. Media3 is pinned to
+[1.11.1](https://developer.android.com/jetpack/androidx/releases/media3).
+The player follows Android's [single-thread access rules](https://developer.android.com/media/media3/exoplayer/hello-world)
+and [automatic audio-focus handling](https://developer.android.com/media/optimize/audio-focus).
 
 ## Security and release boundary
 
