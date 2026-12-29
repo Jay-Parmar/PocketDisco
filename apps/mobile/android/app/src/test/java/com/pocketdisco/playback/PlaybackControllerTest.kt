@@ -12,7 +12,7 @@ import org.junit.Test
 class PlaybackControllerTest {
     private val clock = FakeClock()
     private val engines = mutableListOf<FakeEngine>()
-    private val controller = PlaybackController(clock) {
+    private val controller = PlaybackController(clock, testCatalogEnabled = true) {
         FakeEngine().also { engines.add(it) }
     }.apply { setForeground(true) }
     private val engine get() = engines.last()
@@ -53,13 +53,74 @@ class PlaybackControllerTest {
 
     @Test
     fun onlyBundledItemAndFinitePositionsAreAccepted() {
-        for (item in listOf("", "https://example.com/audio.m4a", "file:///data/local/tmp/song")) {
+        val items = listOf(
+            "", "https://example.com/audio.m4a", "file:///data/local/tmp/song",
+            "electric.m4a", "asset:///electric.m4a", "../electric.m4a", "cc0-electric-v2",
+        )
+        for (item in items) {
             assertCode("unsupported_item") { controller.prepare(item, 0.0) {} }
         }
         for (position in listOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY, 24_001.0)) {
             assertCode("invalid_position") { controller.prepare("generated-pulse", position) {} }
         }
         assertTrue(engines.isEmpty())
+    }
+
+    @Test
+    fun disabledCatalogRejectsAllMusicBeforeCreatingAPlayer() {
+        val pulseOnly = PlaybackController(clock, testCatalogEnabled = false) {
+            FakeEngine().also { engines.add(it) }
+        }.apply { setForeground(true) }
+        for (id in listOf("cc0-electric-v1", "cc0-technological-messup-v1", "cc0-technomania101-v1")) {
+            assertCode("unsupported_item") { pulseOnly.prepare(id, 0.0) {} }
+        }
+        assertTrue(engines.isEmpty())
+        pulseOnly.prepare("generated-pulse", 0.0) {}
+        assertEquals("asset:///demo_pulse.m4a", engine.asset)
+    }
+
+    @Test
+    fun musicUsesItsOwnBoundsBeforeAndAfterPreparation() {
+        val songs = listOf(
+            Triple("cc0-electric-v1", "electric.m4a", 201_273L),
+            Triple("cc0-technological-messup-v1", "technological-messup.m4a", 106_667L),
+            Triple("cc0-technomania101-v1", "technomania101.m4a", 130_307L),
+        )
+        for ((id, file, duration) in songs) {
+            val outside = duration + 1.0
+            assertCode("invalid_position") { controller.prepare(id, outside) {} }
+            controller.prepare(id, 45_000.0) {}
+            engine.durationMs = null
+            assertEquals(duration, controller.snapshot().durationMs)
+            assertEquals("asset:///$file", engine.asset)
+            engine.durationMs = duration + 1
+            engine.changeState(EngineState.READY)
+            assertEquals(id, controller.snapshot().itemId)
+            assertEquals(45_000L, controller.snapshot().positionMs)
+            assertCode("invalid_position") { controller.seek(outside) }
+            assertCode("invalid_position") { controller.playAt(3000.0, outside) }
+            assertEquals(duration, controller.seek(duration.toDouble()).positionMs)
+            val start = controller.playAt(3000.0, 90_000.0)
+            assertEquals(90_000L, start.positionMs)
+            assertEquals("scheduled", start.status)
+        }
+    }
+
+    @Test
+    fun switchingTracksCancelsTheOldDeadlineAndNeverStartsTheNewPlayer() {
+        prepareReady()
+        controller.playAt(3000.0, 0.0)
+        val old = engine
+        val stale = clock.tasks.last().action
+        controller.prepare("cc0-electric-v1", 0.0) {}
+        engine.changeState(EngineState.READY)
+        clock.advance(2000)
+        stale()
+        assertTrue(old.released)
+        assertEquals(0, old.playCalls)
+        assertEquals(0, engine.playCalls)
+        assertEquals("ready", controller.snapshot().status)
+        assertEquals("cc0-electric-v1", controller.snapshot().itemId)
     }
 
     @Test
@@ -350,8 +411,10 @@ class PlaybackControllerTest {
         var playCalls = 0
         var released = false
         var onSeek: (() -> Unit)? = null
+        var asset: String? = null
 
-        override fun prepare(positionMs: Long) {
+        override fun prepare(track: BundledTrack, positionMs: Long) {
+            asset = track.assetUri
             this.positionMs = positionMs
             changeState(EngineState.BUFFERING)
         }
