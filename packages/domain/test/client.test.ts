@@ -462,6 +462,61 @@ test('heartbeat detects half-open connections and ping uses no persisted queue',
   assert.equal(socket.closed, true);
 });
 
+test('clock samples match distinct echoes even with overlapping heartbeats', async t => {
+  const {client, connect, timers} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  timers.advance(15_000);
+  const first = client.sampleClock();
+  const second = client.sampleClock();
+  const pings = socket.sent.filter(command => command.type === 'ping');
+  const ids = pings.map(command => command.payload.client_time_ms);
+  assert.equal(new Set(ids).size, 3);
+  const pong = (index: number, serverMs: number) => socket.receive({
+    v: 1, type: 'pong', server_time_ms: serverMs, payload: pings[index].payload,
+  });
+  socket.receive({v: 1, type: 'pong', server_time_ms: 500});
+  socket.ack();
+  pong(0, 900);
+  pong(2, 1400);
+  pong(2, 1500);
+  pong(1, 1300);
+  assert.deepEqual(await Promise.all([first, second]), [1300, 1400]);
+  assert.equal(timers.pending.size, 1);
+});
+
+test('clock timeout ignores a late pong and leaves the room usable', async t => {
+  const {client, connect, timers} = setup(t);
+  await client.createRoom('Evening room');
+  const socket = connect();
+  const expired = client.sampleClock();
+  const old = socket.sent.at(-1).payload;
+  timers.advance(2500);
+  await assert.rejects(expired, {code: 'clock_timeout'});
+  const retry = client.sampleClock();
+  socket.receive({v: 1, type: 'pong', server_time_ms: 7000, payload: old});
+  socket.receive({v: 1, type: 'pong', server_time_ms: 7001, payload: socket.sent.at(-1).payload});
+  assert.equal(await retry, 7001);
+  assert.equal(client.getState().connection, 'connected');
+  assert.equal(client.getState().error, null);
+});
+
+test('clock requests reject on server error and disconnect without leaving timers', async t => {
+  const {client, connect, timers} = setup(t);
+  await assert.rejects(client.sampleClock(), {code: 'not_connected'});
+  await client.createRoom('Evening room');
+  const socket = connect();
+  const limited = client.sampleClock();
+  socket.receive({v: 1, type: 'error', payload: {
+    code: 'rate_limited', message: 'Wait.', command_id: socket.sent.at(-1).command_id,
+  }});
+  await assert.rejects(limited, {code: 'rate_limited'});
+  const clock = client.sampleClock();
+  client.disconnect();
+  await assert.rejects(clock);
+  assert.equal(timers.pending.size, 0);
+});
+
 test('initial snapshot timeout reconnects instead of enabling stale controls', async t => {
   const {client, sockets, timers} = setup(t);
   await client.createRoom('Evening room');

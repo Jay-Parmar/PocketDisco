@@ -63,6 +63,7 @@ export type ServerEvent = SnapshotEvent | {
   v: 1;
   type: 'pong';
   server_time_ms: number;
+  payload?: {client_time_ms: number};
 } | {
   v: 1;
   type: 'command.ack';

@@ -111,6 +111,16 @@ test('hello chooses bounded heartbeat intervals', () => {
   assert.throws(() => parseServerEvent({v: 1, type: 'hello', payload: {heartbeat_interval_ms: 0}}), ProtocolError);
 });
 
+test('pong keeps a valid echo and accepts legacy heartbeats without one', () => {
+  const pong = {v: 1, type: 'pong', server_time_ms: 1234};
+  const echoed = {...pong, payload: {client_time_ms: 0}};
+  assert.deepEqual(parseServerEvent(pong), pong);
+  assert.deepEqual(parseServerEvent(echoed), echoed);
+  for (const id of ['1', 1.5, -1, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseServerEvent({...pong, payload: {client_time_ms: id}}), ProtocolError);
+  }
+});
+
 test('command acknowledgements and errors validate their correlation IDs', () => {
   const ack = {v: 1, type: 'command.ack', payload: {command_id: messageId}};
   assert.deepEqual(parseServerEvent(ack), ack);

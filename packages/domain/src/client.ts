@@ -29,7 +29,10 @@ export type RoomClientOptions = HttpOptions & {
 };
 
 type Timer = ReturnType<typeof setTimeout>;
-type PendingCommand = {timer: Timer; resolve: (id: string) => void; reject: (issue: ClientError) => void};
+type Reply = {reject: (issue: ClientError) => void} & (
+  | {echo?: never; resolve: (id: string) => void}
+  | {echo: number; resolve: (serverMs: number) => void}
+);
 
 const initialState = (): ClientState => ({
   session: null, snapshot: null, inviteCode: null, connection: 'offline', error: null,
@@ -62,7 +65,7 @@ export class RoomClient {
   private readonly random: () => number;
   private readonly handshakeTimeoutMs: number;
   private readonly commandAckTimeoutMs: number;
-  private readonly pendingCommands = new Map<string, PendingCommand>();
+  private readonly pendingCommands = new Map<string, Reply & {timer: Timer}>();
   private readonly reconnectDelays: readonly number[];
   private socket: RoomSocket | null = null;
   private reconnectTimer: Timer | null = null;
@@ -75,6 +78,7 @@ export class RoomClient {
   private reconnectAttempt = 0;
   private everConnected = false;
   private lastReceivedAt = 0;
+  private lastPingTime = -1;
   private heartbeatIntervalMs = 15_000;
 
   constructor(options: RoomClientOptions) {
@@ -228,6 +232,13 @@ export class RoomClient {
     return this.action(async () => this.sendConfirmed('chat.send', {body: inputText(body, 1000, 'Message')}));
   }
 
+  sampleClock(): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const echo = this.nextPingTime();
+      this.sendPending('ping', {client_time_ms: echo}, {resolve, reject, echo});
+    });
+  }
+
   disconnect(): void {
     this.wantedConnection = false;
     this.closeSocket();
@@ -333,6 +344,13 @@ export class RoomClient {
             this.everConnected = true;
             this.reconnectAttempt = 0;
             this.update({connection: 'connected', error: null});
+          } else if (message.type === 'pong' && message.payload) {
+            for (const [id, pending] of this.pendingCommands) {
+              if (pending.echo === message.payload.client_time_ms) {
+                this.finishCommand(id, undefined, message.server_time_ms);
+                break;
+              }
+            }
           } else if (message.type === 'command.ack') {
             this.finishCommand(message.payload.command_id);
           } else if (message.type === 'error') {
@@ -364,31 +382,38 @@ export class RoomClient {
   }
 
   private sendConfirmed(type: string, payload: unknown): Promise<string> {
+    return new Promise((resolve, reject) => this.sendPending(type, payload, {resolve, reject}));
+  }
+
+  private sendPending(type: string, payload: unknown, reply: Reply): void {
     if (this.pendingCommands.size >= 8) {
       throw new ClientError('connection_busy', 'Wait for your previous messages to arrive.', true);
     }
     const id = this.createCommandId();
     if (this.pendingCommands.has(id)) throw new ClientError('command_id_unavailable', 'Command IDs must be unique.');
-    return new Promise((resolve, reject) => {
-      const timer = this.timers.setTimeout(() => {
-        this.finishCommand(id, new ClientError('delivery_uncertain', 'Delivery could not be confirmed. Check the room before sending again.', true));
-      }, this.commandAckTimeoutMs);
-      this.pendingCommands.set(id, {timer, resolve, reject});
-      try {
-        this.send(type, payload, false, id);
-      } catch (error) {
-        this.finishCommand(id, clientError(error));
-      }
-    });
+    const clock = reply.echo !== undefined;
+    const timer = this.timers.setTimeout(() => {
+      this.finishCommand(id, clock
+        ? new ClientError('clock_timeout', 'The room clock did not respond.', true)
+        : new ClientError('delivery_uncertain', 'Delivery could not be confirmed. Check the room before sending again.', true));
+    }, clock ? Math.min(2000, this.commandAckTimeoutMs) : this.commandAckTimeoutMs);
+    this.pendingCommands.set(id, {...reply, timer});
+    try {
+      this.send(type, payload, false, id);
+    } catch (error) {
+      this.finishCommand(id, clientError(error));
+    }
   }
 
-  private finishCommand(id: string, issue?: ClientError): void {
+  private finishCommand(id: string, issue?: ClientError, serverMs?: number): void {
     const pending = this.pendingCommands.get(id);
     if (pending === undefined) return;
+    if (issue) pending.reject(issue);
+    else if (pending.echo === undefined) pending.resolve(id);
+    else if (serverMs !== undefined) pending.resolve(serverMs);
+    else return;
     this.pendingCommands.delete(id);
     this.timers.clearTimeout(pending.timer);
-    if (issue === undefined) pending.resolve(id);
-    else pending.reject(issue);
   }
 
   private send(type: string, payload: unknown, duringHandshake = false, id = this.createCommandId()): string {
@@ -416,6 +441,14 @@ export class RoomClient {
     }
   }
 
+  private nextPingTime(): number {
+    // A heartbeat and a clock probe can share a millisecond, but not an echo.
+    const next = Math.max(Math.trunc(this.now()), this.lastPingTime + 1);
+    if (!Number.isSafeInteger(next)) throw new ClientError('invalid_clock', 'Clock unavailable.');
+    this.lastPingTime = next;
+    return next;
+  }
+
   private scheduleHeartbeat(generation: number): void {
     if (this.heartbeatTimer !== null) this.timers.clearTimeout(this.heartbeatTimer);
     this.heartbeatTimer = this.timers.setTimeout(() => {
@@ -426,7 +459,7 @@ export class RoomClient {
         return;
       }
       try {
-        this.send('ping', {client_time_ms: this.now()}, true);
+        this.send('ping', {client_time_ms: this.nextPingTime()}, true);
         this.scheduleHeartbeat(generation);
       } catch (error) {
         this.connectionLost(generation, clientError(error));

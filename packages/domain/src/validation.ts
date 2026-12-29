@@ -148,8 +148,13 @@ export function parseServerEvent(value: unknown): ServerEvent {
       if (interval < 1000 || interval > 60_000) throw new ProtocolError();
       return {v: 1, type: 'hello', heartbeat_interval_ms: interval};
     }
-    case 'pong':
-      return {v: 1, type: 'pong', server_time_ms: integer(data.server_time_ms)};
+    case 'pong': {
+      const echo = data.payload === undefined ? undefined : object(data.payload).client_time_ms;
+      return {
+        v: 1, type: 'pong', server_time_ms: integer(data.server_time_ms),
+        ...(echo === undefined ? {} : {payload: {client_time_ms: integer(echo)}}),
+      };
+    }
     case 'command.ack':
       return {v: 1, type: 'command.ack', payload: {command_id: parseUuid(object(data.payload).command_id)}};
     case 'error': {
