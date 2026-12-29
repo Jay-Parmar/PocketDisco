@@ -8,6 +8,9 @@ import { useRoomPlayback } from '../src/useRoomPlayback';
 
 const native = jest.mocked(AudioPlayback);
 const client = {
+  getState: jest.fn((): { connection: 'connected' | 'offline' } => ({
+    connection: 'connected',
+  })),
   sampleClock: jest.fn(async () => 100000),
   setPlaybackReady: jest.fn(async (_ready: boolean) => 'ack'),
   controlPlayback: jest.fn(async () => 'ack'),
@@ -121,4 +124,21 @@ test('foreground socket recovery resamples before catching up', async () => {
   await update({ ...playing, anchor_server_time_ms: 96000 });
   expect(client.sampleClock).toHaveBeenCalledTimes(14);
   expect(native.playAt).toHaveBeenLastCalledWith(5500, 4500);
+});
+
+test('a listener arriving after the end waits for the next host start', async () => {
+  await update({ ...playing, anchor_server_time_ms: 75000 });
+  await toggle();
+  expect(controls.state.status).toBe('ended');
+  expect(native.playAt).not.toHaveBeenCalled();
+  expect(controls.error).toBeNull();
+  await update({ ...playing, revision: 2 });
+  expect(native.playAt).toHaveBeenCalledWith(7500, 0);
+});
+
+test('teardown does not send an unready command on a closed socket', async () => {
+  await toggle();
+  client.getState.mockReturnValueOnce({ connection: 'offline' });
+  await update(playing, false);
+  expect(client.setPlaybackReady).toHaveBeenCalledTimes(1);
 });

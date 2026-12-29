@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { RoomClient } from '../../../packages/domain/src/client';
-import type { RoomPlayback } from '../../../packages/domain/src/types';
+import type {
+  ConnectionState,
+  RoomPlayback,
+} from '../../../packages/domain/src/types';
 import {
   estimateClock,
   playbackPosition,
@@ -16,10 +19,10 @@ import {
 } from './playback';
 import { needsCorrection, startPlan } from './roomSchedule';
 
-type AudioClient = Pick<
+export type AudioClient = Pick<
   RoomClient,
   'sampleClock' | 'setPlaybackReady' | 'controlPlayback'
->;
+> & { getState(): { connection: ConnectionState } };
 const player = createPlaybackProvider(AudioPlayback);
 const poorTiming =
   'Timing is unstable. Check your connection and join audio again.';
@@ -65,6 +68,7 @@ export function useRoomPlayback(
     setState(emptyPlayback);
     setUncertainty(null);
     if (!active || !connected) return;
+    const version = session.current;
     let alive = true;
     let announced = false;
     let refresh: ReturnType<typeof setTimeout>;
@@ -108,11 +112,13 @@ export function useRoomPlayback(
       });
     return () => {
       alive = false;
-      session.current++;
+      session.current = version + 1;
       sending.current = false;
       clearTimeout(refresh);
       player.disconnect().catch(() => {});
-      if (announced) client.setPlaybackReady(false).catch(() => {});
+      if (announced && client.getState().connection === 'connected') {
+        client.setPlaybackReady(false).catch(() => {});
+      }
     };
   }, [active, client, connected, stop, track.item_id]);
 
@@ -171,9 +177,14 @@ export function useRoomPlayback(
               next.sampledAtMonotonicMs,
               offset.current,
             );
-            next = plan
-              ? await player.playAt(plan.at, plan.position)
-              : await player.seek(PULSE_DURATION_MS);
+            if (!plan) {
+              const end = await player.seek(
+                Math.min(next.durationMs, PULSE_DURATION_MS),
+              );
+              if (alive) setState({ ...end, status: 'ended' });
+              return;
+            }
+            next = await player.playAt(plan.at, plan.position);
           }
         }
         if (!alive) return;
