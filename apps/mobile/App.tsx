@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { colors, RoomScreen, WelcomeScreen } from './src/ui';
+import { confirmLeave } from './src/ui/confirmLeave';
 import { useMobileRoom } from './src/useMobileRoom';
 
 export default function App() {
@@ -83,18 +84,7 @@ function RoomApp() {
           ),
         );
       }}
-      onLeave={() =>
-        Alert.alert('Leave this room?', 'You can return with the room code.', [
-          { text: 'Stay', style: 'cancel' },
-          {
-            text: 'Leave room',
-            style: 'destructive',
-            onPress: () => {
-              app.leave();
-            },
-          },
-        ])
-      }
+      onLeave={() => confirmLeave(snapshot, session.user.id, app.leave)}
       onRetryConnection={() => {
         app.retry();
       }}

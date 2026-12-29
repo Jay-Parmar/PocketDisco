@@ -17,6 +17,11 @@ from tools.mobile_e2e.run import port_number
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = ("Room Host", "Room Friend A", "Room Friend B")
 ROOM_NAME = "PocketDisco Room Test"
+LEAVE_MESSAGES = {
+    "Leaving as the last member closes the room and ends the invite.",
+    "Another member will become host when you leave.",
+    "You’ll need a valid invite to rejoin.",
+}
 HINTS = {
     "display-name-input": "What should we call you?",
     "room-name-input": "Friday night feels",
@@ -386,7 +391,7 @@ class RoomDevice(ProductDevice):
     def confirm_leave(self):
         def confirmation(nodes):
             texts = {node.get("text") for node in nodes}
-            if not {"Leave this room?", "You can return with the room code."} <= texts:
+            if "Leave this room?" not in texts or LEAVE_MESSAGES.isdisjoint(texts):
                 return None
             return next(
                 (

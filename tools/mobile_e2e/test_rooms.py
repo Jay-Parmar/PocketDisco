@@ -505,7 +505,10 @@ class DeviceSafetyTest(unittest.TestCase):
         )
         nodes = [
             Element("node", text="Leave this room?"),
-            Element("node", text="You can return with the room code."),
+            Element(
+                "node",
+                text="Leaving as the last member closes the room and ends the invite.",
+            ),
             button,
         ]
         with (
@@ -548,7 +551,7 @@ class DeviceSafetyTest(unittest.TestCase):
         )
         dialog = [
             Element("node", text="Leave this room?"),
-            Element("node", text="You can return with the room code."),
+            Element("node", text="Another member will become host when you leave."),
             button,
         ]
         welcome = [
@@ -586,7 +589,7 @@ class DeviceSafetyTest(unittest.TestCase):
         )
         dialog = [
             Element("node", text="Leave this room?"),
-            Element("node", text="You can return with the room code."),
+            Element("node", text="You’ll need a valid invite to rejoin."),
             button,
         ]
         welcome = Element("node", **{"resource-id": "welcome-screen"})
