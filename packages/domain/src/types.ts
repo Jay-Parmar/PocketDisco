@@ -26,6 +26,14 @@ export type ChatMessage = {
   created_at_ms: number;
 };
 
+export type RoomPlayback = {
+  item_id: 'generated-pulse';
+  revision: number;
+  status: 'playing' | 'paused';
+  anchor_position_ms: number;
+  anchor_server_time_ms: number;
+};
+
 export type RoomSnapshot = {
   room_id: string;
   name: string;
