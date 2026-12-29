@@ -1,0 +1,19 @@
+ext.releaseApiOrigin = { String value ->
+    if (!value) return null
+    def parts = value =~ '(?i)https://([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?/?'
+    if (!parts.matches()) return null
+
+    def host = parts.group(1).toLowerCase(Locale.ROOT)
+    def labels = host.split(/\./, -1)
+    if (host.size() > 253 || labels.size() < 2 || !(labels.last() ==~ /[a-z]{2,63}/)) return null
+    if (!labels.every { it ==~ /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/ }) return null
+    def reserved = [
+        "localhost", "local", "lan", "internal", "home", "corp", "arpa", "onion",
+        "invalid", "test", "example", "example.com", "example.net", "example.org"
+    ]
+    if (reserved.any { host == it || host.endsWith("." + it) }) return null
+
+    int port = (parts.group(2) ?: "443").toInteger()
+    if (port > 65535) return null
+    return "https://" + host + (port == 443 ? "" : ":" + port)
+}

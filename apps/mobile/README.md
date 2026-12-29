@@ -13,8 +13,16 @@ cd android
 
 The internal build bundles JavaScript and uses a debug signing key. It is only
 for local testing. The release build does not use a debug key or permit HTTP.
-Publishable signing and the production HTTPS endpoint are configured separately.
-Do not commit signing keys or credentials.
+Set `POCKETDISCO_API_URL` as an environment variable or a Gradle project
+property for a Play build. Use the HTTPS origin only, with a public DNS
+name and optional port. The project property wins if both are supplied.
+The address check validates syntax, not DNS, TLS or WebSocket connectivity.
+
+Run `./gradlew :app:verifyReleaseApiOrigin` to check the configured origin.
+`:app:bundleRelease` requires it before packaging. Without a setting, lint and
+unsigned APK checks still use `https://api.invalid` and cannot reach rooms.
+The internal build keeps its separate USB route. Configure upload signing
+separately. Do not commit signing keys or credentials.
 
 ## Phone and emulator
 
