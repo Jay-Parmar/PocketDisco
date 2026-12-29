@@ -1,4 +1,21 @@
-# Android 16 KiB preflight
+# Android release checks
+
+## Packaged manifest
+
+Run from the repository root with the Android SDK command-line tools on PATH:
+
+```sh
+apkanalyzer manifest print apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk |
+  python tools/android_release/check_manifest.py
+```
+
+Check the merged permissions in the APK, including those added by dependencies.
+The release app needs Internet access. New permissions, services and custom
+network policies require review. Backups, cleartext traffic, debugging and
+test-only mode must be off.
+The internal Bluetooth and capture build should fail this check.
+
+## 16 KiB preflight
 
 From the repository root, check a locally built universal APK with Python 3.10+:
 
